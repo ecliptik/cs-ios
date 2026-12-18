@@ -1,0 +1,112 @@
+diff --git a/engine/client/cl_main.c b/engine/client/cl_main.c
+index 8b5f9bee..2662e0f2 100644
+--- a/engine/client/cl_main.c
++++ b/engine/client/cl_main.c
+@@ -65,6 +65,7 @@ static CVAR_DEFINE_AUTO( cl_fixtimerate, "7.5", 0, "time in msec to client clock
+ CVAR_DEFINE_AUTO( hud_fontscale, "1.0", FCVAR_ARCHIVE|FCVAR_LATCH, "scale hud font texture" );
+ CVAR_DEFINE_AUTO( hud_fontrender, "0", FCVAR_ARCHIVE, "hud font render mode (0: additive, 1: holes, 2: trans)" );
+ CVAR_DEFINE_AUTO( hud_scale, "0", FCVAR_ARCHIVE|FCVAR_LATCH, "scale hud at current resolution" );
++static CVAR_DEFINE_AUTO( cl_lanservers, "", FCVAR_ARCHIVE|FCVAR_PRIVILEGED, "servers the LAN search also queries directly, space-separated host:port (e.g. on a VPN, where broadcasts do not reach)" );
+ CVAR_DEFINE_AUTO( hud_scale_minimal_width, "640", FCVAR_ARCHIVE|FCVAR_LATCH, "if hud_scale results in a HUD virtual screen smaller than this value, it won't be applied" );
+ CVAR_DEFINE_AUTO( cl_solid_players, "1", 0, "Make all players not solid (can't traceline them)" );
+ CVAR_DEFINE_AUTO( cl_updaterate, "20", FCVAR_USERINFO|FCVAR_ARCHIVE, "refresh rate of server messages" );
+@@ -1856,6 +1857,30 @@ static void CL_LocalServers_f( void )
+ 
+ 		NET_NetadrSetType( &adr, NA_MULTICAST_IP6 );
+ 		Netchan_OutOfBandPrint( NS_CLIENT, adr, A2A_INFO" %i", PROTOCOL_VERSION );
++
++		// servers from before the "TSource Engine Query" answer only this
++		NET_NetadrSetType( &adr, NA_BROADCAST );
++		Netchan_OutOfBandPrint( NS_CLIENT, adr, A2S_GOLDSRC_LEGACY_INFO_QUERY );
++	}
++
++	// servers broadcasts can't reach (a VPN such as Tailscale), queried directly
++	if( !COM_StringEmptyOrNULL( cl_lanservers.string ))
++	{
++		char list[1024], *token;
++		Q_strncpy( list, cl_lanservers.string, sizeof( list ));
++		for( token = strtok( list, " ,;" ); token; token = strtok( NULL, " ,;" ))
++		{
++			netadr_t adr;
++			if( !NET_StringToAdr( token, &adr ))
++			{
++				Con_Printf( S_WARN "cl_lanservers: can't resolve %s\n", token );
++				continue;
++			}
++			if( adr.port == 0 )
++				adr.port = MSG_BigShort( PORT_SERVER );
++			Netchan_OutOfBandPrint( NS_CLIENT, adr, A2A_INFO" %i", PROTOCOL_VERSION );
++			Netchan_OutOfBandPrint( NS_CLIENT, adr, A2S_GOLDSRC_LEGACY_INFO_QUERY );
++		}
+ 	}
+ }
+ 
+@@ -2159,22 +2184,27 @@ static void CL_ParseGoldSrcStatusMessage( netadr_t from, sizebuf_t *msg, qboolea
+ 		password = MSG_ReadByte( msg );
+ 		mod = MSG_ReadByte( msg ); // mod flag
+ 
++		version[0] = 0;
++		bots = 0;
++
+ 		if( mod == 1 )
+ 		{
+ 			MSG_ReadString( msg ); // mod URL
+ 			MSG_ReadString( msg ); // mod download URL
++			// a NULL byte, except on 1999 servers, which send the
++			// engine version here as a string ("1016")
++			Q_strncpy( version, MSG_ReadString( msg ), sizeof( version ));
+ 			MSG_ReadLong( msg );   // mod version
+ 			MSG_ReadLong( msg );   // mod size
+ 			MSG_ReadByte( msg );   // mod type (SP/MP)
+ 			MSG_ReadByte( msg );   // custom DLL flag
+-			Q_strncpy( version, MSG_ReadString( msg ), sizeof( version ));
+-			bots = MSG_ReadByte( msg ); // bots count
+ 		}
+-		else
+-		{
+-			Q_strncpy( version, MSG_ReadString( msg ), sizeof( version ));
++
++		// later servers add the VAC flag and the bots count; 1999 servers end here
++		if( MSG_GetNumBytesLeft( msg ) >= 1 )
++			MSG_ReadByte( msg );   // VAC
++		if( MSG_GetNumBytesLeft( msg ) >= 1 )
+ 			bots = MSG_ReadByte( msg ); // bots count
+-		}
+ 	}
+ 	else
+ 	{
+@@ -3750,6 +3780,7 @@ static void CL_InitLocal( void )
+ 	Cvar_RegisterVariable( &hud_fontscale );
+ 	Cvar_RegisterVariable( &hud_fontrender );
+ 	Cvar_RegisterVariable( &hud_scale );
++	Cvar_RegisterVariable( &cl_lanservers );
+ 	Cvar_RegisterVariable( &hud_scale_minimal_width );
+ 	Cvar_RegisterVariable( &cl_showevents );
+ 	Cvar_Get( "lastdemo", "", FCVAR_ARCHIVE, "last played demo" );
+diff --git a/engine/common/masterlist.c b/engine/common/masterlist.c
+index a95b5739..ad1a0eb8 100644
+--- a/engine/common/masterlist.c
++++ b/engine/common/masterlist.c
+@@ -220,7 +220,10 @@ NET_QueryServerByAddress
+ void NET_QueryServerByAddress( netadr_t adr, connprotocol_t proto )
+ {
+ 	if( proto == PROTO_GOLDSRC )
++	{
+ 		Netchan_OutOfBand( NS_CLIENT, adr, sizeof( A2S_GOLDSRC_INFO ), (const byte *)A2S_GOLDSRC_INFO ); // includes null terminator
++		Netchan_OutOfBandPrint( NS_CLIENT, adr, A2S_GOLDSRC_LEGACY_INFO_QUERY ); // 1999 servers answer only this
++	}
+ 	else
+ 		Netchan_OutOfBandPrint( NS_CLIENT, adr, A2A_INFO " %i", PROTOCOL_VERSION );
+ }
+diff --git a/engine/common/protocol.h b/engine/common/protocol.h
+index ac16815e..0d979cf2 100644
+--- a/engine/common/protocol.h
++++ b/engine/common/protocol.h
+@@ -324,6 +324,7 @@ extern const char *const svc_goldsrc_strings[svc_lastmsg+1];
+ 
+ // from any to server
+ #define A2S_GOLDSRC_INFO    "TSource Engine Query"
++#define A2S_GOLDSRC_LEGACY_INFO_QUERY "details" // answered with S2A_GOLDSRC_LEGACY_INFO, by servers of every age
+ #define A2S_GOLDSRC_RULES   'V'
+ #define A2S_GOLDSRC_PLAYERS 'U'
+ 

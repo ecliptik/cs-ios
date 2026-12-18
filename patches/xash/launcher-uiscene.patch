@@ -1,0 +1,131 @@
+diff --git a/ios/Launcher/AppDelegate.h b/ios/Launcher/AppDelegate.h
+index 9e6d9e28..0347713d 100644
+--- a/ios/Launcher/AppDelegate.h
++++ b/ios/Launcher/AppDelegate.h
+@@ -27,6 +27,7 @@ GNU General Public License for more details.
+ @property (nonatomic) UITabBarController *tabNavController;
+ 
+ -(void)runEngine:(__weak Game *)game;
++-(void)setupUIInScene:(UIWindowScene *)scene;
+ 
+ @end
+ 
+diff --git a/ios/Launcher/AppDelegate.m b/ios/Launcher/AppDelegate.m
+index 62ad38bc..91469109 100644
+--- a/ios/Launcher/AppDelegate.m
++++ b/ios/Launcher/AppDelegate.m
+@@ -39,7 +39,18 @@ NSString *libraryDirectory;
+ 	
+ 	libraryDirectory = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES)[0];
+ 	
+-	self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
++	
++	if (@available(iOS 14, *))
++	{
++		//engine will retrieve the id later
++		[ATTrackingManager requestTrackingAuthorizationWithCompletionHandler:^(ATTrackingManagerAuthorizationStatus status){}];
++	}
++	[LibDownloader fetchManifest];
++	return YES;
++}
++
++- (void)setupUIInScene:(UIWindowScene *)scene {
++	self.window = [[UIWindow alloc] initWithWindowScene:scene];
+ 	self.gamesController = [[GamesViewController alloc] init];
+ 	self.settingsController = [[SettingsViewController alloc] init];
+ 	self.gamesNavController = [[UINavigationController alloc] initWithRootViewController:self.gamesController];
+@@ -57,14 +68,6 @@ NSString *libraryDirectory;
+ 	
+ 	self.window.rootViewController = self.tabNavController;
+ 	[self.window makeKeyAndVisible];
+-	
+-	if (@available(iOS 14, *))
+-	{
+-		//engine will retrieve the id later
+-		[ATTrackingManager requestTrackingAuthorizationWithCompletionHandler:^(ATTrackingManagerAuthorizationStatus status){}];
+-	}
+-	[LibDownloader fetchManifest];
+-	return YES;
+ }
+ 
+ - (void)applicationDidBecomeActive:(UIApplication *)application {
+diff --git a/ios/Launcher/Info.plist b/ios/Launcher/Info.plist
+index 11845e1d..dcf0dd1c 100644
+--- a/ios/Launcher/Info.plist
++++ b/ios/Launcher/Info.plist
+@@ -4,5 +4,22 @@
+ <dict>
+ 	<key>CADisableMinimumFrameDurationOnPhone</key>
+ 	<true/>
++	<key>UIApplicationSceneManifest</key>
++	<dict>
++		<key>UIApplicationSupportsMultipleScenes</key>
++		<false/>
++		<key>UISceneConfigurations</key>
++		<dict>
++			<key>UIWindowSceneSessionRoleApplication</key>
++			<array>
++				<dict>
++					<key>UISceneConfigurationName</key>
++					<string>Default Configuration</string>
++					<key>UISceneDelegateClassName</key>
++					<string>SceneDelegate</string>
++				</dict>
++			</array>
++		</dict>
++	</dict>
+ </dict>
+ </plist>
+diff --git a/ios/Launcher/SceneDelegate.m b/ios/Launcher/SceneDelegate.m
+index e3ce4c86..b52aa158 100644
+--- a/ios/Launcher/SceneDelegate.m
++++ b/ios/Launcher/SceneDelegate.m
+@@ -14,6 +14,7 @@ GNU General Public License for more details.
+ */
+ 
+ #import "SceneDelegate.h"
++#import "AppDelegate.h"
+ #import "ViewController.h"
+ #import "SettingsView.h"
+ 
+@@ -25,31 +26,7 @@ GNU General Public License for more details.
+ 
+ 
+ - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions {
+-	// Use this method to optionally configure and attach the UIWindow `window` to the provided UIWindowScene `scene`.
+-	// If using a storyboard, the `window` property will automatically be initialized and attached to the scene.
+-	// This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
+-	UIWindowScene *windowScene = (UIWindowScene*)scene;
+-
+-	self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
+-	self.gamesController = [[GamesViewController alloc] init];
+-	self.settingsController = [[SettingsViewController alloc] init];
+-	self.settingsNavController = [[UINavigationController alloc] initWithRootViewController:self.settingsController];
+-	
+-	//self.subViewControllers = [[NSArray alloc] initWithObjects:settings, nil];
+-	
+-	self.gamesController.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Games"
+-																	 image:[UIImage systemImageNamed:@"gamecontroller.fill"]
+-																	   tag:0];
+-	
+-	self.settingsController.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Settings"
+-																		image:[UIImage systemImageNamed:@"gear"]
+-																		  tag:1];
+-	
+-	self.navController = [[UITabBarController alloc] init];
+-	[self.navController setViewControllers:@[self.gamesController, self.settingsNavController] animated:YES];
+-	
+-	self.window.rootViewController = self.navController;
+-	[self.window makeKeyAndVisible];
++	[(AppDelegate *)UIApplication.sharedApplication.delegate setupUIInScene:(UIWindowScene *)scene];
+ }
+ 
+ 
+@@ -64,6 +41,7 @@ GNU General Public License for more details.
+ - (void)sceneDidBecomeActive:(UIScene *)scene {
+ 	// Called when the scene has moved from an inactive state to an active state.
+ 	// Use this method to restart any tasks that were paused (or not yet started) when the scene was inactive.
++	[((AppDelegate *)UIApplication.sharedApplication.delegate).gamesController updateGameDirs];
+ }
+ 
+ 

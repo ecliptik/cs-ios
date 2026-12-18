@@ -1,0 +1,10 @@
+# Never in git: game data, local settings and notes, build output
+gamedata/
+*.local.md
+local.*
+build/
+DerivedData/
+*.ipa
+.DS_Store
+work/
+third_party/
