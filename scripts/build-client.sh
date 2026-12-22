@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build a 1999-era beta's client (its source is not included) with the era1999
+# Build a 1999-era beta's client (you supply its source) with the era1999
 # interface layer as one arm64 dylib that Xash3D FWGS can load.
 #
 #   scripts/build-client.sh macos     # build/macos/client_arm64.dylib
@@ -9,7 +9,7 @@
 # Inputs (override by environment):
 #   BETA        which beta, config/betas/$BETA.sh (default 61); its own glue, if
 #               any, is in src/beta$BETA
-#   CLIENT_SRC  the beta's client source  (default clients/client$BETA/src; not included)
+#   CLIENT_SRC  the beta's client source  (default clients/client$BETA/src; you supply this)
 #   SDK         Valve's public HLSDK, with the client's header changes applied
 #               (default work/client61/sdk/hlsdk-upstream)
 #

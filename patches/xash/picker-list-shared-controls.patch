@@ -1,0 +1,259 @@
+diff --git a/ios/Launcher/AppDelegate.m b/ios/Launcher/AppDelegate.m
+index b98bf47..ff2b286 100644
+--- a/ios/Launcher/AppDelegate.m
++++ b/ios/Launcher/AppDelegate.m
+@@ -95,6 +95,7 @@ int (*Host_main)(int, char **, const char *, int, const char*);
+ 	}
+ 	
+ 	Host_main = dlsym(engineHandle, "Host_Main");
++	[game shareControls];
+ 	NSString *savedArgs = [NSUserDefaults.standardUserDefaults objectForKey:[game.gameDir stringByAppendingString:@" Launch Args"]];
+ 	
+ 	//no console for players: "-console" or "-dev 2" in the game's launch options brings it back
+diff --git a/ios/Launcher/Game.h b/ios/Launcher/Game.h
+index 1440b6c..259751e 100644
+--- a/ios/Launcher/Game.h
++++ b/ios/Launcher/Game.h
+@@ -42,6 +42,8 @@ typedef struct {
+ @property(nonatomic) UIToolbar *thumbnailToolbar;
+ @property(nonatomic) UIImage *thumbnail;
+ @property(nonatomic) BOOL bundled;
++@property(nonatomic) NSString *subtitle;
++@property(nonatomic) BOOL inPicker; // came with the app, with its own picker.txt
+ 
+ - (instancetype)initWithURL:(NSURL*)url gameInfoPath:(NSString*)infoPat;
+ 
+@@ -52,6 +54,8 @@ typedef struct {
+ - (UIToolbar*)getViewForToolbar;
+ 
+ - (IBAction)startGame;
++- (void)displaySettings;
++- (void)shareControls;
+ - (BOOL)signGame;
+ 
+ @end
+diff --git a/ios/Launcher/Game.m b/ios/Launcher/Game.m
+index f5e7519..77c1feb 100644
+--- a/ios/Launcher/Game.m
++++ b/ios/Launcher/Game.m
+@@ -51,9 +51,14 @@ Signer *signer;
+ - (void)applyBundledPicker {
+ 	NSString *dir = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:self.gameDir];
+ 	NSString *label = [NSString stringWithContentsOfFile:[dir stringByAppendingPathComponent:@"picker.txt"] encoding:NSUTF8StringEncoding error:nil];
+-	label = [label stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+-	if (label.length > 0)
+-		self.gameInfo->title = label;
++	NSArray<NSString*> *lines = [[label stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsSeparatedByString:@"\n"];
++	if (lines.firstObject.length > 0)
++	{
++		self.inPicker = YES;
++		self.gameInfo->title = lines[0];
++		if (lines.count > 1)
++			self.subtitle = lines[1];
++	}
+ 
+ 	UIImage *picture = [UIImage imageWithContentsOfFile:[dir stringByAppendingPathComponent:@"picker.png"]];
+ 	if (picture)
+@@ -519,7 +524,98 @@ UIWindow *alertWindow;
+ 	return self.thumbnailToolbar;
+ }
+ 
++//The bundled games are versions of one game, so the player sets up the controls
++//once: before a game starts, it takes over the touch layouts and aiming settings
++//of the one played last. Nothing is lost: a layout of its own that differs is
++//kept as a profile.
++- (void)shareControls {
++	if (!self.inPicker)
++		return;
++
++	NSFileManager *fm = NSFileManager.defaultManager;
++	NSString *own = self.URL.path, *last = nil;
++	NSDate *lastDate = nil;
++
++	for (NSString *dir in [fm contentsOfDirectoryAtPath:documentsDirctory.path error:nil])
++	{
++		NSString *path = [documentsDirctory.path stringByAppendingPathComponent:dir];
++		NSString *picker = [[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:dir] stringByAppendingPathComponent:@"picker.txt"];
++		NSDate *date = [fm attributesOfItemAtPath:[path stringByAppendingPathComponent:@"config.cfg"] error:nil].fileModificationDate;
++
++		if (date && [fm fileExistsAtPath:picker] && (!lastDate || [date compare:lastDate] == NSOrderedDescending))
++		{
++			//a config.cfg that came with the game was never played with, whatever its date
++			NSString *text = [NSString stringWithContentsOfFile:[path stringByAppendingPathComponent:@"config.cfg"] encoding:NSISOLatin1StringEncoding error:nil];
++			if (![text containsString:@"\ntouch_config_file "])
++				continue;
++			last = path;
++			lastDate = date;
++		}
++	}
++
++	//runs after the game's own config.cfg
++	NSString *shared = [own stringByAppendingPathComponent:@"userconfig.d/controls.cfg"];
++	if (!last || [last.lastPathComponent isEqualToString:own.lastPathComponent])
++	{
++		[fm removeItemAtPath:shared error:nil];
++		return;
++	}
++
++	NSString *config = [NSString stringWithContentsOfFile:[last stringByAppendingPathComponent:@"config.cfg"] encoding:NSISOLatin1StringEncoding error:nil];
++	NSMutableString *out = [NSMutableString stringWithFormat:@"// controls from %@, the game played last; written by the launcher\n", last.lastPathComponent];
++	for (NSString *line in [config componentsSeparatedByString:@"\n"])
++	{
++		NSString *name = [line componentsSeparatedByString:@" "].firstObject;
++		if ([name hasPrefix:@"touch_"] || [name hasPrefix:@"gyro_"] || [@[@"sensitivity", @"m_ignore", @"crosshair_scale"] containsObject:name])
++			[out appendFormat:@"%@\n", line];
++	}
++
++	NSString *ownProfiles = [own stringByAppendingPathComponent:@"touch_profiles"], *lastProfiles = [last stringByAppendingPathComponent:@"touch_profiles"];
++	[fm createDirectoryAtPath:ownProfiles withIntermediateDirectories:YES attributes:nil error:nil];
++	[fm createDirectoryAtPath:shared.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
++
++	for (NSString *file in [fm contentsOfDirectoryAtPath:lastProfiles error:nil])
++	{
++		if ([file.pathExtension isEqualToString:@"cfg"])
++			[self takeLayout:[lastProfiles stringByAppendingPathComponent:file] to:[ownProfiles stringByAppendingPathComponent:file] keepAs:nil];
++	}
++	[self takeLayout:[last stringByAppendingPathComponent:@"touch.cfg"] to:[own stringByAppendingPathComponent:@"touch.cfg"]
++		keepAs:[NSString stringWithFormat:@"%@ layout", own.lastPathComponent]];
++
++	NSError *error = nil;
++	if (![out writeToFile:shared atomically:YES encoding:NSISOLatin1StringEncoding error:&error])
++		NSLog(@"Could not share the controls: %@", error.localizedDescription);
++}
++
++- (void)takeLayout:(NSString*)from to:(NSString*)to keepAs:(NSString*)profile {
++	NSFileManager *fm = NSFileManager.defaultManager;
++	NSData *data = [NSData dataWithContentsOfFile:from], *old = [NSData dataWithContentsOfFile:to];
++
++	if (data.length == 0 || [data isEqualToData:old])
++		return;
++
++	if (old.length > 0)
++	{
++		NSString *kept = [to stringByAppendingString:@".old"];
++		if (profile)
++			kept = [self.URL.path stringByAppendingFormat:@"/touch_profiles/%@.cfg", profile];
++		//the first one kept is the player's; never write over it
++		if (!profile)
++			[old writeToFile:kept atomically:YES];
++		else if (![fm fileExistsAtPath:kept])
++		{
++			NSString *text = [[NSString alloc] initWithData:old encoding:NSISOLatin1StringEncoding];
++			text = [text stringByReplacingOccurrencesOfString:@"touch_config_file \"touch.cfg\"" withString:[NSString stringWithFormat:@"touch_config_file \"touch_profiles/%@.cfg\"", profile]];
++			[text writeToFile:kept atomically:YES encoding:NSISOLatin1StringEncoding error:nil];
++		}
++	}
++	[data writeToFile:to atomically:YES];
++}
++
+ -(void)displaySettings {
++	if (!self.settingsView)
++		self.settingsView = [[GameSettings alloc] initWithGame:self];
++
+ 	AppDelegate * __weak delegate = (AppDelegate *)UIApplication.sharedApplication.delegate;
+ 	[delegate.gamesNavController pushViewController:self.settingsView animated:YES];
+ }
+diff --git a/ios/Launcher/ViewController.m b/ios/Launcher/ViewController.m
+index d1b6669..a8b893a 100644
+--- a/ios/Launcher/ViewController.m
++++ b/ios/Launcher/ViewController.m
+@@ -114,7 +114,7 @@ GNU General Public License for more details.
+ - (void)uiInit {
+ 	UICollectionViewFlowLayout *layoutFlow = [[UICollectionViewFlowLayout alloc] init];
+ 	layoutFlow.scrollDirection = UICollectionViewScrollDirectionVertical;
+-	layoutFlow.minimumLineSpacing = 20;
++	layoutFlow.minimumLineSpacing = 10;
+ 	layoutFlow.minimumInteritemSpacing = 0;
+ 	layoutFlow.estimatedItemSize = CGSizeZero;
+ 	
+@@ -143,6 +143,12 @@ GNU General Public License for more details.
+ 	UICollectionViewCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"GameCell" forIndexPath:indexPath];
+ 	
+ 	Game *game = [self.games objectAtIndex:indexPath.item];
++	if (game.inPicker)
++	{
++		[self fillRow:cell game:game];
++		return cell;
++	}
++
+ 	UIImageView *view = [game getViewForThumbnail];
+ 	UIToolbar *toolbar = [game getViewForToolbar];
+ 	[cell.contentView addSubview:view];
+@@ -162,6 +168,65 @@ GNU General Public License for more details.
+ 	return cell;
+ }
+ 
++//one row per bundled game: picture, name and date; a tap starts it
++- (void)fillRow:(UICollectionViewCell *)cell game:(Game *)game {
++	for (UIView *old in cell.contentView.subviews.copy)
++		[old removeFromSuperview];
++
++	UIImageView *picture = [[UIImageView alloc] initWithImage:game.thumbnail];
++	picture.contentMode = UIViewContentModeScaleAspectFill;
++	picture.clipsToBounds = YES;
++	picture.layer.cornerRadius = 8;
++
++	UILabel *name = [[UILabel alloc] init];
++	name.text = game.gameInfo->title;
++	name.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
++	UILabel *date = [[UILabel alloc] init];
++	date.text = game.subtitle;
++	date.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
++	date.textColor = UIColor.secondaryLabelColor;
++	UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[name, date]];
++	text.axis = UILayoutConstraintAxisVertical;
++	text.spacing = 2;
++
++	UIButton *gear = [UIButton buttonWithType:UIButtonTypeSystem];
++	[gear setImage:[UIImage systemImageNamed:@"gearshape"] forState:UIControlStateNormal];
++	gear.accessibilityLabel = [NSString stringWithFormat:@"%@ settings", game.gameInfo->title];
++	[gear addTarget:game action:@selector(displaySettings) forControlEvents:UIControlEventTouchUpInside];
++
++	cell.contentView.backgroundColor = UIColor.secondarySystemBackgroundColor;
++	cell.contentView.layer.cornerRadius = 14;
++	name.accessibilityTraits = UIAccessibilityTraitButton;
++
++	for (UIView *view in @[picture, text, gear])
++	{
++		view.translatesAutoresizingMaskIntoConstraints = NO;
++		[cell.contentView addSubview:view];
++	}
++	UIView *box = cell.contentView;
++	[NSLayoutConstraint activateConstraints:@[
++		[picture.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:8],
++		[picture.topAnchor constraintEqualToAnchor:box.topAnchor constant:8],
++		[picture.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-8],
++		[picture.widthAnchor constraintEqualToConstant:80],
++		[text.leadingAnchor constraintEqualToAnchor:picture.trailingAnchor constant:14],
++		[text.centerYAnchor constraintEqualToAnchor:box.centerYAnchor],
++		[text.trailingAnchor constraintLessThanOrEqualToAnchor:gear.leadingAnchor constant:-8],
++		[gear.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-6],
++		[gear.centerYAnchor constraintEqualToAnchor:box.centerYAnchor],
++		[gear.widthAnchor constraintEqualToConstant:44],
++		[gear.heightAnchor constraintEqualToConstant:44],
++	]];
++}
++
++- (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
++	Game *game = [self.games objectAtIndex:indexPath.item];
++
++	[collectionView deselectItemAtIndexPath:indexPath animated:YES];
++	if (game.inPicker)
++		[game startGame];
++}
++
+ - (NSInteger)collectionView:(nonnull UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section {
+ 	//TODO: alternative for older versions
+ 	if (@available(iOS 17.0, *)) {
+@@ -182,7 +247,10 @@ GNU General Public License for more details.
+ }
+ 
+ - (CGSize)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout*)collectionViewLayout sizeForItemAtIndexPath:(NSIndexPath *)indexPath {
+-	
++	Game *game = [self.games objectAtIndex:indexPath.item];
++	if (game.inPicker)
++		return CGSizeMake(collectionView.bounds.size.width, 76);
++
+ 	return CGSizeMake(BACKGROUND_WIDTH / 2, BACKGROUND_HEIGHT / 3);
+ }
+ 

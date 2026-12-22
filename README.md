@@ -35,7 +35,8 @@ These are the steps for the platform layer, on macOS with Xcode.
    patches with `git apply`, in this order (P is this repo's `patches/xash`):
    ```sh
    for p in launcher-uiscene one-app-many-betas server-browser-1999-and-lan no-console-on-the-phone \
-            touch-aim-and-gyro crosshair-size round-touch-controls; do git apply "$P/$p.patch"; done
+            touch-aim-and-gyro crosshair-size round-touch-controls \
+            picker-list-shared-controls; do git apply "$P/$p.patch"; done
    cd 3rdparty/mainui
    for p in mainui-csbeta-folders mainui-connection-lost mainui-touch-presets mainui-vibrate-on-fire; do
      git apply "$P/$p.patch"; done
@@ -56,8 +57,8 @@ These are the steps for the platform layer, on macOS with Xcode.
    [HLSDK](https://github.com/ValveSoftware/halflife). See the script's header
    for its settings.
 4. **Game data.** Put your own Half-Life install with the beta in
-   `gamedata/hl-csbeta/Half-Life` (gitignored). The scripts copy it into the
-   app at build time; it never goes into git.
+   `gamedata/hl-csbeta/Half-Life` (gitignored). The scripts copy it to the
+   phone or into the Mac app; it never goes into git.
 5. **Apps.** Settings go in a gitignored `local.env`:
    ```sh
    DEVELOPMENT_TEAM=XXXXXXXXXX        # your Apple team
@@ -71,7 +72,8 @@ These are the steps for the platform layer, on macOS with Xcode.
    FAVORITE_SERVERS="host.example:27015"
    PLAYER_NAME=player
    ```
-   Then `scripts/build-ios.sh` (iPhone, or `SIM=1` for the simulator),
+   Then `scripts/build-ios.sh` (iPhone; `INSTALL=1` installs it, `DATA="61 52
+   valve"` copies the game data the first time, `SIM=1` uses the simulator),
    `scripts/build-mac.sh` (Mac app), and `DEVELOPER_ID=1 scripts/make-dmg.sh`
    (signed, notarized DMG).
 

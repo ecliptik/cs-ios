@@ -1,14 +1,16 @@
 #!/bin/sh
 # Build one "CS Beta" iPhone app that carries every beta: the Xash3D FWGS
-# launcher with each beta's client bundled. Sign it with your team,
-# install it on the phone and copy the game data into its Documents. The
+# launcher with each beta's client bundled, signed with your team. The
 # launcher's first screen picks the beta; Half-Life's own data is shared.
 #
-#   scripts/build-ios.sh            # build, install, copy data
-#   NODATA=1 scripts/build-ios.sh   # skip the data copy (already on the phone)
-#   SIM=1 scripts/build-ios.sh      # simulator instead (unsigned, local data copy)
-#   DATA=52 scripts/build-ios.sh    # copy only these betas' data, not Half-Life's
-#   BETAS="61 52"                   # which betas to include (config/betas/)
+#   scripts/build-ios.sh                          # build only
+#   INSTALL=1 scripts/build-ios.sh                # and install on the phone
+#   INSTALL=1 DATA="61 valve" scripts/build-ios.sh  # and copy this game data
+#   SIM=1 scripts/build-ios.sh                    # build and install in the simulator
+#   BETAS="61 52"                                 # which betas to include (config/betas/)
+#
+# DATA (betas, or valve for Half-Life's own) is for a new phone or a new beta. A
+# config.cfg already on the phone holds the player's settings and is kept.
 #
 # local.env (gitignored) sets DEVELOPMENT_TEAM, BUNDLE_ID and DEVICE_UDID, and
 # FAVORITE_SERVERS (host:port list) for the menu's favorites and LAN tabs, or
@@ -44,8 +46,8 @@ for BETA in $BETAS; do (
     cp "$ROOT/build/$PLAT/client_ios_arm64.dylib" "$LIB/cl_dlls/"
     # Our own platform settings (config/, never game data), run after config.cfg.
     cp -R "$ROOT/config/cstrike/." "$LIB/"
-    # The picker's label and picture (the beta's own menu splash).
-    echo "$BETA_LABEL" > "$LIB/picker.txt"
+    # The picker's label, date and picture (the beta's own menu splash).
+    printf '%s\n%s\n' "$BETA_LABEL" "$BETA_DATE" > "$LIB/picker.txt"
     "$ROOT/scripts/make-icon.sh" "$ROOT/build/icon/unused.png" >/dev/null
     cp "$ROOT/build/icon/splash.png" "$LIB/picker.png"
 ); done
@@ -98,19 +100,20 @@ for BETA in $BETAS; do (
 
 # Data to copy, as "source:folder" pairs.
 COPY=""
-if [ "${NODATA:-0}" != 1 ]; then
-    for BETA in ${DATA:-$BETAS}; do
-        COPY="$COPY $(. "$ROOT/scripts/beta.sh"; echo "$BETA_DIR:$BETA_GAMEDIR")"
-    done
-    [ -n "${DATA:-}" ] || COPY="$COPY valve:valve"
-fi
+for BETA in ${DATA:-}; do
+    if [ "$BETA" = valve ]; then COPY="$COPY valve:valve"
+    else COPY="$COPY $(. "$ROOT/scripts/beta.sh"; echo "$BETA_DIR:$BETA_GAMEDIR")"; fi
+done
 
 if [ "$PLAT" = iossim ]; then
     S=${SIM_UDID:-$(cat "$ROOT/work/xash/sim-udid.txt")}
     xcrun simctl boot "$S" 2>/dev/null || true
     xcrun simctl install "$S" "$APP"
     D=$(xcrun simctl get_app_container "$S" su.xash.engine data)/Documents
-    for d in $COPY; do rsync -a --delete "$HL/${d%%:*}/" "$D/${d##*:}/"; done
+    for d in $COPY; do 
+        keep=""; [ ! -f "$D/${d##*:}/config.cfg" ] || keep="--exclude=/config.cfg"
+        rsync -a $keep "$HL/${d%%:*}/" "$D/${d##*:}/"
+    done
     for g in $(ls "$SET"); do
         mkdir -p "$D/$g/userconfig.d"
         [ ! -s "$SET/$g/favorite_servers.lst" ] || cp "$SET/$g/favorite_servers.lst" "$D/$g/"
@@ -120,14 +123,30 @@ if [ "$PLAT" = iossim ]; then
     exit 0
 fi
 
+[ "${INSTALL:-0}" = 1 ] || { echo "not installed (INSTALL=1 does that)"; exit 0; }
+
 retry() { "$@" || { pkill -f CoreDeviceService || true; "$@"; }; }
 put() {   # put <source> <destination in Documents>
     retry xcrun devicectl device copy to --device "$DEVICE_UDID" \
         --domain-type appDataContainer --domain-identifier "$BUNDLE_ID" \
         --source "$1" --destination "Documents/$2"
 }
+PROCS=$(retry xcrun devicectl device info processes --device "$DEVICE_UDID") || { echo "can't reach the phone" >&2; exit 1; }
+case $PROCS in *Launcher.app*) echo "the game is open on the phone: not installing" >&2; exit 1;; esac
 retry xcrun devicectl device install app --device "$DEVICE_UDID" "$APP"
-for d in $COPY; do put "$HL/${d%%:*}" "${d##*:}"; done
+if [ -n "$COPY" ]; then
+    FILES=$(retry xcrun devicectl device info files --device "$DEVICE_UDID" \
+        --domain-type appDataContainer --domain-identifier "$BUNDLE_ID") || { echo "can't list the phone's files" >&2; exit 1; }
+fi
+for d in $COPY; do
+    g=${d##*:}; from=$HL/${d%%:*}
+    case $FILES in *"Documents/$g/config.cfg "*)
+        rm -rf "$ROOT/build/device-data"; mkdir -p "$ROOT/build/device-data"
+        cp -Rc "$from" "$ROOT/build/device-data/$g"; rm -f "$ROOT/build/device-data/$g/config.cfg"
+        from=$ROOT/build/device-data/$g; echo "$g: keeping the phone's config.cfg";;
+    esac
+    put "$from" "$g"
+done
 for g in $(ls "$SET"); do
     [ ! -s "$SET/$g/favorite_servers.lst" ] || put "$SET/$g/favorite_servers.lst" "$g/favorite_servers.lst"
     [ ! -s "$SET/$g/local.cfg" ] || put "$SET/$g/local.cfg" "$g/userconfig.d/local.cfg"
