@@ -3,6 +3,11 @@
  * (engine/APIProxy.h), which has pfnDrawSetTextColor. This file is built with
  * the SDK's engine directory ahead of the client's own headers, so it sees that
  * layout; everything else in the adapter sees the client's 1999 layout.
+ *
+ * The type declarations and include order follow cl_dll/cl_dll.h in Valve's
+ * Half-Life SDK (https://github.com/ValveSoftware/halflife).
+ * Half Life 1 SDK Copyright(c) Valve Corp. Licensed under the Half Life 1 SDK
+ * license: see LICENSE in this folder. Free of charge only.
  */
 #include <stddef.h>
 

@@ -4,6 +4,12 @@
  * cl_bob 0.01, cl_bobcycle 0.8, cl_bobup 0.5, cl_rollangle 2.0,
  * cl_rollspeed 200, v_iyaw_level 0.3, v_iroll_level 0.1, v_ipitch_level 0.3,
  * v_iroll_cycle 0.5.
+ *
+ * Adapted from cl_dll/view.cpp in Valve's Half-Life SDK
+ * (https://github.com/ValveSoftware/halflife), which comes from id Software's
+ * QuakeWorld client (view.c), (c) 1996 Id Software, Inc.
+ * Half Life 1 SDK Copyright(c) Valve Corp. Licensed under the Half Life 1 SDK
+ * license: see LICENSE in this folder. Free of charge only.
  */
 #include <math.h>
 #include <string.h>

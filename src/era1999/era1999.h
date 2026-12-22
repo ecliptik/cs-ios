@@ -10,6 +10,11 @@
  *
  * Its engine table is the client's own (gEngfuncs, the 1999 layout); see
  * Initialize in era1999.cpp for the translation from Xash3D's.
+ *
+ * The type declarations and include order follow cl_dll/cl_dll.h in Valve's
+ * Half-Life SDK (https://github.com/ValveSoftware/halflife).
+ * Half Life 1 SDK Copyright(c) Valve Corp. Licensed under the Half Life 1 SDK
+ * license: see LICENSE in this folder. Free of charge only.
  */
 #ifndef ERA1999_H
 #define ERA1999_H

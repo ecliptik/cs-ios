@@ -6,10 +6,9 @@ interface layer. Betas 6.1 and 5.2 work today, in one iPhone app with a picker
 and as separate Mac apps. The others are meant to follow as configurations of
 the same port.
 
-This is published as a reference. It is not a download: **no game data, no
-Valve binaries and no client source are included**, and **the clients are
-not provided**. To use any of it you need your own legal copy of Half-Life and
-of the betas, and the beta's client source, which this repo does not supply.
+This is published as a reference. You need your own legal copy of Half-Life and
+of the betas. This repo has only the platform layer and can't be built from it
+alone.
 
 It was built with AI agents (Claude, by Anthropic), working under the author's
 direction and review.
@@ -28,7 +27,7 @@ touch input, packaging). The game's look, HUD, menus and rules stay as shipped.
 
 ## Building
 
-You need macOS with Xcode, your own game data, and the beta's client source.
+These are the steps for the platform layer, on macOS with Xcode.
 
 1. **Engine.** Clone Xash3D FWGS (tested at `5d406526`) into
    `third_party/xash3d-fwgs` with its submodules, and SDL3 3.4.18 built as an
@@ -52,10 +51,10 @@ You need macOS with Xcode, your own game data, and the beta's client source.
    Keep the iOS and macOS builds apart: an iOS install into that folder puts
    iOS libraries in the Mac app, and Gatekeeper then rejects it. The scripts
    check for this.
-3. **Client.** Put each beta's client source in `clients/client61/src` and
-   `clients/client52/src` (or set `CLIENTS`), and point `SDK` at
-   Valve's [HLSDK](https://github.com/ValveSoftware/halflife) with the client's
-   header changes, then `scripts/build-client.sh macos|ios|iossim`.
+3. **Interface layer.** `scripts/build-client.sh macos|ios|iossim` builds
+   `src/era1999` into a beta's client library, against Valve's
+   [HLSDK](https://github.com/ValveSoftware/halflife). See the script's header
+   for its settings.
 4. **Game data.** Put your own Half-Life install with the beta in
    `gamedata/hl-csbeta/Half-Life` (gitignored). The scripts copy it into the
    app at build time; it never goes into git.
@@ -78,7 +77,12 @@ You need macOS with Xcode, your own game data, and the beta's client source.
 
 ## License
 
-The code in this repo is MIT licensed (see `LICENSE`). The patches in
-`patches/xash/` modify Xash3D FWGS and are licensed under the GNU GPL, version
-3 or later, as Xash3D FWGS is, except the files in them marked version 3 only. Half-Life, Counter-Strike and their data belong
-to Valve; none of it is here.
+- Scripts, configs and everything not named below: MIT (see `LICENSE`).
+- `src/era1999/`: the Half Life 1 SDK license (see `src/era1999/LICENSE`). Parts
+  of it are adapted from Valve's SDK, some of which comes from id Software's
+  QuakeWorld. It may be distributed only for free.
+- `patches/xash/`: the GNU GPL, version 3 or later, as Xash3D FWGS is, except
+  the files in them marked version 3 only.
+
+Half-Life, Counter-Strike and their data belong to Valve; no game files are
+here.

@@ -1,3 +1,12 @@
+This repository has three licenses:
+
+- MIT, below: everything except the two folders named here.
+- src/era1999/: the Half Life 1 SDK license, in src/era1999/LICENSE. This code
+  is adapted from Valve's Half-Life SDK. It may be distributed only for free.
+- patches/xash/: the GNU General Public License, described at the end.
+
+--------------------------------------------------------------------------------
+
 MIT License
 
 Copyright (c) 2026 Micheal Waltz
@@ -22,12 +31,13 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-Exception: patches/xash/
+patches/xash/
 
 The patches in patches/xash/ modify Xash3D FWGS
 (https://github.com/FWGS/xash3d-fwgs) and are licensed under the GNU General
 Public License, version 3 or (at your option) any later version, the same terms
-as Xash3D FWGS. See https://www.gnu.org/licenses/gpl-3.0.html.
+as Xash3D FWGS, except the files in them that are marked version 3 only. See
+https://www.gnu.org/licenses/gpl-3.0.html.
 
 Half-Life, Counter-Strike and their data are the property of Valve Corporation.
-No Valve data, binaries or client source are included in this repository.
+No game data and no Valve binaries are included in this repository.

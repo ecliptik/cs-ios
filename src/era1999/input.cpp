@@ -6,6 +6,12 @@
  * IN_ClientMoveEvent: mouse, touch and gamepad together. The mouse part is
  * already scaled by m_yaw/m_pitch; sensitivity is applied here, as the 1999
  * engine applied it to the mouse.
+ *
+ * Adapted from cl_dll/input.cpp in Valve's Half-Life SDK
+ * (https://github.com/ValveSoftware/halflife), which comes from id Software's
+ * QuakeWorld client (cl_input.c), (c) 1996 Id Software, Inc.
+ * Half Life 1 SDK Copyright(c) Valve Corp. Licensed under the Half Life 1 SDK
+ * license: see LICENSE in this folder. Free of charge only.
  */
 #include <math.h>
 #include <stdlib.h>

@@ -1,6 +1,11 @@
 /*
  * era1999 entities: what the 1999 engine did with player states, prediction
  * data, studio model events, movement prediction and temporary entities.
+ *
+ * Adapted from cl_dll/entity.cpp in Valve's Half-Life SDK
+ * (https://github.com/ValveSoftware/halflife).
+ * Half Life 1 SDK Copyright(c) Valve Corp. Licensed under the Half Life 1 SDK
+ * license: see LICENSE in this folder. Free of charge only.
  */
 #include <math.h>
 #include <stdlib.h>
