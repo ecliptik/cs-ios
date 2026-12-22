@@ -1,0 +1,124 @@
+diff --git a/engine/client/cl_main.c b/engine/client/cl_main.c
+index d37ccb8..2ea4946 100644
+--- a/engine/client/cl_main.c
++++ b/engine/client/cl_main.c
+@@ -54,6 +54,11 @@ CVAR_DEFINE_AUTO( cl_timeout, "60", 0, "connect timeout (in-seconds)" );
+ CVAR_DEFINE_AUTO( cl_nopred, "0", FCVAR_USERINFO, "disable client movement prediction" );
+ static CVAR_DEFINE_AUTO( cl_nodelta, "0", 0, "disable delta-compression for server messages" );
+ CVAR_DEFINE( cl_crosshair, "crosshair", "1", FCVAR_ARCHIVE, "show weapon chrosshair" );
++#if XASH_MOBILE_PLATFORM
++CVAR_DEFINE_AUTO( crosshair_scale, "2", FCVAR_ARCHIVE, "crosshair size, 1 is the game's own" ); // a few pixels are too small on a phone
++#else
++CVAR_DEFINE_AUTO( crosshair_scale, "1", FCVAR_ARCHIVE, "crosshair size, 1 is the game's own" );
++#endif
+ static CVAR_DEFINE_AUTO( cl_cmdbackup, "10", FCVAR_ARCHIVE, "how many additional history commands are sent" );
+ CVAR_DEFINE_AUTO( cl_showerror, "0", FCVAR_ARCHIVE, "show prediction error" );
+ CVAR_DEFINE_AUTO( cl_bmodelinterp, "1", 0, "enable bmodel interpolation" );
+@@ -3802,6 +3807,7 @@ static void CL_InitLocal( void )
+ 
+ 	// register our variables
+ 	Cvar_RegisterVariable( &cl_crosshair );
++	Cvar_RegisterVariable( &crosshair_scale );
+ 	Cvar_RegisterVariable( &cl_nodelta );
+ 	Cvar_RegisterVariable( &cl_idealpitchscale );
+ 	Cvar_RegisterVariable( &cl_solid_players );
+diff --git a/engine/client/client.h b/engine/client/client.h
+index 50a3987..4be5bb8 100644
+--- a/engine/client/client.h
++++ b/engine/client/client.h
+@@ -387,6 +387,7 @@ typedef struct
+ 	const model_t	*pCrosshair;
+ 	wrect_t		rcCrosshair;
+ 	rgba_t		rgbaCrosshair;
++	float		spriteScale; // above 1 while the crosshair is drawn
+ } client_draw_t;
+ 
+ typedef struct cl_predicted_player_s
+@@ -705,6 +706,7 @@ extern convar_t	cl_showerror;
+ extern convar_t	cl_nosmooth;
+ extern convar_t	cl_smoothtime;
+ extern convar_t	cl_crosshair;
++extern convar_t	crosshair_scale;
+ extern convar_t	cl_testlights;
+ extern convar_t	cl_cmdrate;
+ extern convar_t	cl_updaterate;
+diff --git a/engine/client/dll_int/cl_game.c b/engine/client/dll_int/cl_game.c
+index 522373f..b0fe0c3 100644
+--- a/engine/client/dll_int/cl_game.c
++++ b/engine/client/dll_int/cl_game.c
+@@ -414,6 +414,12 @@ static void SPR_DrawGeneric( int frame, float x, float y, float width, float hei
+ 		s2 = t2 = 1.0f;
+ 	}
+ 
++	if( clgame.ds.spriteScale > 1.0f )
++	{
++		width *= clgame.ds.spriteScale;
++		height *= clgame.ds.spriteScale;
++	}
++
+ 	// pass scissor test if supposed
+ 	if( !CL_Scissor( &clgame.ds.scissor, &x, &y, &width, &height, &s1, &t1, &s2, &t2 ))
+ 		return;
+@@ -860,14 +866,19 @@ static void CL_DrawCrosshair( void )
+ 	x *= xscale;
+ 	y *= yscale;
+ 
++	// larger sprites are scopes
++	if( width <= 32 && height <= 32 )
++		clgame.ds.spriteScale = bound( 1.0f, crosshair_scale.value, 4.0f );
++
+ 	// move at center the screen
+-	x -= 0.5f * width;
+-	y -= 0.5f * height;
++	x -= 0.5f * width * clgame.ds.spriteScale;
++	y -= 0.5f * height * clgame.ds.spriteScale;
+ 
+ 	clgame.ds.pSprite = clgame.ds.pCrosshair;
+ 	Vector4Copy( clgame.ds.rgbaCrosshair, clgame.ds.spriteColor );
+ 
+ 	pfnSPR_DrawHoles( 0, x, y, &clgame.ds.rcCrosshair );
++	clgame.ds.spriteScale = 1.0f;
+ }
+ 
+ /*
+@@ -1618,6 +1629,32 @@ static client_sprite_t *SPR_GetList( char *psz, int *piCount )
+ 	return pEntry->pList;
+ }
+ 
++/*
++=============
++CL_ScaleCrosshairLine
++
++Counter-Strike beta 6 draws its crosshair as four green lines of 5 by 1 pixels
++around the middle of the screen. Scale those, and their gap, from the middle.
++=============
++*/
++static void CL_ScaleCrosshairLine( float *x, float *y, float *w, float *h, int r, int g, int b )
++{
++	const float scale = bound( 1.0f, crosshair_scale.value, 4.0f );
++	const float cx = clgame.scrInfo.iWidth / 2, cy = clgame.scrInfo.iHeight / 2;
++
++	if( scale == 1.0f || r != 50 || g != 250 || b != 50 )
++		return;
++
++	if( !(( *w == 5 && *h == 1 && *y == cy ) || ( *w == 1 && *h == 5 && *x == cx )))
++		return;
++
++	// the lines' own middle is half a pixel past the screen's
++	*x = cx + 0.5f + ( *x - cx - 0.5f ) * scale;
++	*y = cy + 0.5f + ( *y - cy - 0.5f ) * scale;
++	*w *= scale;
++	*h *= scale;
++}
++
+ /*
+ =============
+ CL_FillRGBA
+@@ -1633,6 +1670,7 @@ static void GAME_EXPORT CL_FillRGBA( int x, int y, int w, int h, int r, int g, i
+ 	b = bound( 0, b, 255 );
+ 	a = bound( 0, a, 255 );
+ 
++	CL_ScaleCrosshairLine( &x_, &y_, &w_, &h_, r, g, b );
+ 	SPR_AdjustSize( &x_, &y_, &w_, &h_ );
+ 
+ 	ref.dllFuncs.FillRGBA( kRenderTransAdd, x_, y_, w_, h_, r, g, b, a );

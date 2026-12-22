@@ -1,0 +1,69 @@
+diff --git a/engine/common/host.c b/engine/common/host.c
+index dc333c18..0f583222 100644
+--- a/engine/common/host.c
++++ b/engine/common/host.c
+@@ -285,7 +285,7 @@ void Host_ValidateEngineFeatures( uint32_t mask, uint32_t features )
+ 	features &= mask;
+ 
+ 	// force bits for some games
+-	if( !Q_stricmp( GI->gamefolder, "cstrike" ) || !Q_stricmp( GI->gamefolder, "czero" ))
++	if( !Q_stricmp( GI->gamefolder, "cstrike" ) || !Q_stricmp( GI->gamefolder, "czero" ) || !Q_strnicmp( GI->gamefolder, "csbeta", 6 ))
+ 		SetBits( features, ENGINE_STEP_POSHISTORY_LERP );
+ 
+ 	// print requested first
+diff --git a/ios/Launcher/Game.m b/ios/Launcher/Game.m
+index cf99aba4..f5e75195 100644
+--- a/ios/Launcher/Game.m
++++ b/ios/Launcher/Game.m
+@@ -42,10 +42,24 @@ Signer *signer;
+ 	memset((void*)self.gameInfo, 0, sizeof(t_gameinfo));
+ 	[self parsegameInfo];
+ 	[self initThumbnail];
++	[self applyBundledPicker];
+ 
+ 	return self;
+ }
+ 
++//a game bundled with the app can bring its own label and picture for the picker
++- (void)applyBundledPicker {
++	NSString *dir = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:self.gameDir];
++	NSString *label = [NSString stringWithContentsOfFile:[dir stringByAppendingPathComponent:@"picker.txt"] encoding:NSUTF8StringEncoding error:nil];
++	label = [label stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
++	if (label.length > 0)
++		self.gameInfo->title = label;
++
++	UIImage *picture = [UIImage imageWithContentsOfFile:[dir stringByAppendingPathComponent:@"picker.png"]];
++	if (picture)
++		self.thumbnail = picture;
++}
++
+ - (void)initThumbnail {
+ 	NSString *layout;
+ 	NSString *bmpPath;
+diff --git a/ios/Launcher/ViewController.m b/ios/Launcher/ViewController.m
+index 4fc17cf0..d1b66699 100644
+--- a/ios/Launcher/ViewController.m
++++ b/ios/Launcher/ViewController.m
+@@ -91,6 +91,22 @@ GNU General Public License for more details.
+ 		else continue;
+ 	}
+ 
++	//with bundled games (picker.txt), show only those, newest label first
++	NSMutableArray *bundled = [NSMutableArray array];
++	for (Game *game in list)
++	{
++		NSString *label = [[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:game.gameDir] stringByAppendingPathComponent:@"picker.txt"];
++		if ([NSFileManager.defaultManager fileExistsAtPath:label])
++			[bundled addObject:game];
++	}
++	if (bundled.count > 0)
++	{
++		[bundled sortUsingComparator:^NSComparisonResult(Game *a, Game *b) {
++			return [b.gameInfo->title compare:a.gameInfo->title options:NSNumericSearch];
++		}];
++		list = bundled;
++	}
++
+ 	self.games = list.copy;
+ 	[self.gamesView reloadData];
+ }

@@ -1,0 +1,410 @@
+diff --git a/engine/client/input/in_touch.c b/engine/client/input/in_touch.c
+index 47f2cce..db6d998 100644
+--- a/engine/client/input/in_touch.c
++++ b/engine/client/input/in_touch.c
+@@ -18,6 +18,8 @@ GNU General Public License for more details.
+ #include "math.h"
+ #include "vgui_draw.h"
+ #include "mobility_int.h"
++#include "touch_stick.h"
++#include "platform/platform.h"
+ 
+ #if !XASH_NO_TOUCH
+ 
+@@ -135,6 +137,7 @@ static struct touch_s
+ 	int whitetexture;
+ 	int joytexture; // touch indicator
+ 	int sticktexture; // solid analog-stick thumb
++	int ringtexture; // outline of the stick that follows the thumb
+ 	qboolean configchanged;
+ 	float view_x, view_y, view_width, view_height;
+ 	float actual_aspect_ratio; // maximum aspect ratio from launch, or aspect ratio when entering editor
+@@ -169,6 +172,8 @@ static CVAR_DEFINE_AUTO( touch_joy_radius, "1.0", FCVAR_FILTERABLE, "joy radius
+ static CVAR_DEFINE_AUTO( touch_move_indicator, "0.0", FCVAR_FILTERABLE, "indicate move events (0 to disable)" );
+ static CVAR_DEFINE_AUTO( touch_joy_texture, "touch_default/joy", FCVAR_FILTERABLE, "texture for move indicator");
+ static CVAR_DEFINE_AUTO( touch_stick_texture, "gfx/touch/stick_thumb", FCVAR_FILTERABLE, "texture for analog stick thumb" );
++static CVAR_DEFINE_AUTO( touch_stick_deadzone, "0.12", FCVAR_FILTERABLE, "part of the stick around its center that doesn't move the player" );
++static CVAR_DEFINE_AUTO( touch_haptics, "0", FCVAR_ARCHIVE | FCVAR_FILTERABLE, "a light tap from the phone when fire is pressed" );
+ static CVAR_DEFINE_AUTO( touch_safearea, "1", FCVAR_ARCHIVE | FCVAR_FILTERABLE, "keep touch controls inside the screen safe area, away from display cutouts" );
+ static CVAR_DEFINE( touch_emulate, "_touch_emulate", "0", FCVAR_PRIVILEGED, "emulate touch with mouse" );
+ 
+@@ -315,6 +320,7 @@ static qboolean Touch_DumpConfig( const char *name, const char *profilename )
+ 	FS_Printf( f, "\n// _joy and _dpad options\n" );
+ 	FS_Printf( f, "touch_dpad_radius \"%g\"\n", touch_dpad_radius.value );
+ 	FS_Printf( f, "touch_joy_radius \"%g\"\n", touch_joy_radius.value );
++	FS_Printf( f, "touch_stick_deadzone \"%g\"\n", touch_stick_deadzone.value );
+ 	FS_Printf( f, "\n// how much slowdown when Precise Look button pressed\n" );
+ 	FS_Printf( f, "touch_precise_amount \"%g\"\n", touch_precise_amount.value );
+ 	FS_Printf( f, "\n// enable/disable move indicator\n" );
+@@ -615,9 +621,9 @@ static void Touch_SetClientOnly_f( void )
+ 
+ static void Touch_ReleaseStick( touch_button_t *button )
+ {
+-	if( !FBitSet( button->flags, TOUCH_FL_STICK ) || button->type != touch_joy )
++	if( !FBitSet( button->flags, TOUCH_FL_STICK ) || ( button->type != touch_joy && button->type != touch_move ))
+ 		return;
+-	if( button->type == touch_joy && button->finger == touch.move_finger )
++	if( button->finger == touch.move_finger )
+ 	{
+ 		touch.move_finger = -1;
+ 		touch.move_button = NULL;
+@@ -1204,7 +1210,7 @@ void Touch_Init( void )
+ 	touch.precision = false;
+ 	MakeRGBA( touch.scolor, 255, 255, 255, 255 );
+ 	touch.swidth = 1;
+-	touch.sticktexture = -1;
++	touch.sticktexture = touch.ringtexture = -1;
+ 	g_DefaultButtons = NULL;
+ 	g_DefaultButtonsLength = 0;
+ 
+@@ -1289,6 +1295,8 @@ void Touch_Init( void )
+ 	Cvar_RegisterVariable( &touch_move_indicator );
+ 	Cvar_RegisterVariable( &touch_joy_texture );
+ 	Cvar_RegisterVariable( &touch_stick_texture );
++	Cvar_RegisterVariable( &touch_stick_deadzone );
++	Cvar_RegisterVariable( &touch_haptics );
+ 	Cvar_RegisterVariable( &touch_safearea );
+ 
+ 	// input devices cvar
+@@ -1511,6 +1519,59 @@ static void Touch_StickVector( touch_button_t *button, float x, float y, float *
+ 	*forward = -sy / length * amount;
+ }
+ 
++// A stick that starts where the thumb lands: a _move area with TOUCH_FL_STICK
++static qboolean Touch_IsFloatingStick( const touch_button_t *button )
++{
++	return button->type == touch_move && FBitSet( button->flags, TOUCH_FL_STICK );
++}
++
++static float Touch_FloatingStickRadius( void )
++{
++	return Q_max( 1.0f, SCRN_HEIGHT( touch_forwardzone.value > 0 ? touch_forwardzone.value : 0.13f ));
++}
++
++static void Touch_FloatingStickVector( touch_button_t *button, float x, float y )
++{
++	const float radius = Touch_FloatingStickRadius();
++	float sx = SCRN_WIDTH( x - touch.move_start_x ) / radius;
++	float sy = SCRN_HEIGHT( y - touch.move_start_y ) / radius;
++	const float length = sqrtf( sx * sx + sy * sy );
++
++	TouchStick_Move( sx, sy, touch_stick_deadzone.value, &touch.side, &touch.forward );
++	if( length > 1.0f )
++	{
++		sx /= length;
++		sy /= length;
++	}
++	button->stick_x = sx;
++	button->stick_y = sy;
++}
++
++static void Touch_LoadStickTexture( void )
++{
++	if( touch.sticktexture == -1 || FBitSet( touch_stick_texture.flags, FCVAR_CHANGED ))
++	{
++		ClearBits( touch_stick_texture.flags, FCVAR_CHANGED );
++		touch.sticktexture = ref.dllFuncs.GL_LoadTexture( touch_stick_texture.string, NULL, 0, TF_IMAGE );
++	}
++}
++
++static void Touch_DrawFloatingStick( const touch_button_t *button )
++{
++	const float radius = Touch_FloatingStickRadius(), thumb = radius * 0.4f;
++	const float cx = TO_SCRN_X( touch.move_start_x ), cy = TO_SCRN_Y( touch.move_start_y );
++	const float tx = cx + button->stick_x * radius, ty = cy + button->stick_y * radius;
++
++	Touch_LoadStickTexture();
++	if( touch.ringtexture == -1 )
++		touch.ringtexture = ref.dllFuncs.GL_LoadTexture( "gfx/touch/stick_ring", NULL, 0, TF_IMAGE );
++
++	ref.dllFuncs.GL_SetRenderMode( kRenderTransTexture );
++	ref.dllFuncs.Color4ub( 255, 255, 255, 150 );
++	ref.dllFuncs.R_DrawStretchPic( cx - radius, cy - radius, radius * 2, radius * 2, 0, 0, 1, 1, touch.ringtexture );
++	ref.dllFuncs.R_DrawStretchPic( tx - thumb, ty - thumb, thumb * 2, thumb * 2, 0, 0, 1, 1, touch.sticktexture );
++}
++
+ static void Touch_DrawStickThumb( const touch_button_t *button, byte *color )
+ {
+ 	float width = button->x2 - button->x1, height = button->y2 - button->y1;
+@@ -1524,11 +1585,7 @@ static void Touch_DrawStickThumb( const touch_button_t *button, byte *color )
+ 	// The thumb is 36% of the ring diameter; keep its edge inside the ring.
+ 	float cx = ( button->x1 + button->x2 ) * 0.5f + sx * width * 0.27f;
+ 	float cy = ( button->y1 + button->y2 ) * 0.5f + sy * height * 0.27f;
+-	if( touch.sticktexture == -1 || FBitSet( touch_stick_texture.flags, FCVAR_CHANGED ))
+-	{
+-		ClearBits( touch_stick_texture.flags, FCVAR_CHANGED );
+-		touch.sticktexture = ref.dllFuncs.GL_LoadTexture( touch_stick_texture.string, NULL, 0, TF_IMAGE );
+-	}
++	Touch_LoadStickTexture();
+ 	Touch_DrawTexture( cx - width * 0.18f, cy - height * 0.18f,
+ 		cx + width * 0.18f, cy + height * 0.18f, touch.sticktexture, color );
+ }
+@@ -1706,6 +1763,9 @@ void Touch_Draw( void )
+ 		}
+ 	}
+ 
++	if( touch.state == state_none && touch.move_finger != -1 && touch.move_button && Touch_IsFloatingStick( touch.move_button ))
++		Touch_DrawFloatingStick( touch.move_button );
++
+ 	if( touch.move_finger != -1 && touch.move_button && !touch.move_stick && touch_move_indicator.value > 0.0f )
+ 	{
+ 		float width, height;
+@@ -1842,7 +1902,9 @@ static void Touch_Motion( int fingerID, float x, float y, float dx, float dy )
+ 	// Movement sticks use displacement, including between motion events.
+ 	if( touch.move_stick && fingerID == touch.move_finger )
+ 	{
+-		Touch_StickVector( touch.move_button, x, y, &touch.side, &touch.forward );
++		if( Touch_IsFloatingStick( touch.move_button ))
++			Touch_FloatingStickVector( touch.move_button, x, y );
++		else Touch_StickVector( touch.move_button, x, y, &touch.side, &touch.forward );
+ 		return;
+ 	}
+ 
+@@ -1947,13 +2009,16 @@ static qboolean Touch_ButtonPress( touchbuttonlist_t *list, touchEventType type,
+ 			if( x < button->x1 || x > button->x2 || y < button->y1 || y > button->y2 )
+ 				continue;
+ 
+-			if( FBitSet( button->flags, TOUCH_FL_STICK ) && button->type == touch_joy)
++			if( FBitSet( button->flags, TOUCH_FL_ROUND ) || ( FBitSet( button->flags, TOUCH_FL_STICK ) && button->type == touch_joy ))
+ 			{
+ 				float rx = ( x - ( button->x1 + button->x2 ) * 0.5f ) / Q_max( ( button->x2 - button->x1 ) * 0.5f, 0.0001f );
+ 				float ry = ( y - ( button->y1 + button->y2 ) * 0.5f ) / Q_max( ( button->y2 - button->y1 ) * 0.5f, 0.0001f );
+ 				if( rx * rx + ry * ry > 1 )
+ 					continue;
+ 			}
++			// a finger that pressed a button on top doesn't walk as well
++			if( result && Touch_IsFloatingStick( button ))
++				continue;
+ 			if( FBitSet( button->flags, TOUCH_FL_STICK ) && button->type == touch_joy && button->finger != -1 )
+ 				continue;
+ 			button->finger = fingerID;
+@@ -1974,6 +2039,10 @@ static qboolean Touch_ButtonPress( touchbuttonlist_t *list, touchEventType type,
+ 					Q_snprintf( command, sizeof( command ), "%s\n", button->command );
+ 				}
+ 				Touch_AddButtonCommand( button, command );
++#if XASH_IOS
++				if( touch_haptics.value && !Q_strcmp( button->command, "+attack" ))
++					IOS_HapticTap();
++#endif
+ 
+ 				// increase precision
+ 				if( FBitSet( button->flags, TOUCH_FL_PRECISION ))
+@@ -2040,10 +2109,16 @@ static qboolean Touch_ButtonPress( touchbuttonlist_t *list, touchEventType type,
+ 
+ 				// initialize move mode
+ 				touch.move_finger = fingerID;
+-				touch.move_stick = FBitSet( button->flags, TOUCH_FL_STICK ) && button->type == touch_joy;
++				touch.move_stick = FBitSet( button->flags, TOUCH_FL_STICK ) && button->type != touch_dpad;
+ 				touch.move_button = button;
+ 
+-				if( touch.move_stick )
++				if( Touch_IsFloatingStick( button ))
++				{
++					touch.move_start_x = x;
++					touch.move_start_y = y;
++					Touch_FloatingStickVector( button, x, y );
++				}
++				else if( touch.move_stick )
+ 					Touch_StickVector( button, x, y, &touch.side, &touch.forward );
+ 				else if( button->type == touch_move )
+ 				{
+diff --git a/engine/client/input/touch_stick.h b/engine/client/input/touch_stick.h
+new file mode 100644
+index 0000000..779e186
+--- /dev/null
++++ b/engine/client/input/touch_stick.h
+@@ -0,0 +1,38 @@
++/*
++touch_stick.h - the thumb stick's response
++Shared with another iOS port (GNU GPL version 3)
++
++This program is free software: you can redistribute it and/or modify
++it under the terms of the GNU General Public License as published by
++the Free Software Foundation, version 3 of the License.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++GNU General Public License for more details.
++*/
++
++#ifndef TOUCH_STICK_H
++#define TOUCH_STICK_H
++
++#include <math.h>
++
++// x and y: how far the thumb is from where it landed, in stick radii, y down.
++// Inside the dead zone nothing moves; from its edge the speed rises evenly to
++// full at the ring, the same in every direction.
++static inline void TouchStick_Move( float x, float y, float deadzone, float *side, float *forward )
++{
++	float length = sqrtf( x * x + y * y ), amount;
++
++	*side = *forward = 0.0f;
++	if( deadzone < 0.0f ) deadzone = 0.0f;
++	if( deadzone > 0.9f ) deadzone = 0.9f;
++	if( length <= deadzone || length <= 0.0f )
++		return;
++
++	amount = length >= 1.0f ? 1.0f : ( length - deadzone ) / ( 1.0f - deadzone );
++	*side = x / length * amount;
++	*forward = -y / length * amount;
++}
++
++#endif // TOUCH_STICK_H
+diff --git a/engine/mobility_int.h b/engine/mobility_int.h
+index 932e8b3..2b8adf3 100644
+--- a/engine/mobility_int.h
++++ b/engine/mobility_int.h
+@@ -51,12 +51,16 @@ extern "C" {
+ #define TOUCH_FL_STROKE			(1U << 8)
+ #define TOUCH_FL_PRECISION		(1U << 9)
+ 
+-// Opt-in circular movement stick and thumb rendering for _joy.
++// Opt-in circular movement stick and thumb rendering for _joy. On _move the
++// stick appears where the thumb lands; its radius is touch_forwardzone.
+ #define TOUCH_FL_STICK			(1U << 11)
+ 
+ // +command alternates between +command and -command on each press
+ #define TOUCH_FL_COMMAND_LATCH	(1U << 12)
+ 
++// only the circle (ellipse) inside the button's box takes touches
++#define TOUCH_FL_ROUND			(1U << 13)
++
+ // flags for COM_ParseFileSafe
+ #define PFILE_IGNOREBRACKET (1<<0)
+ #define PFILE_HANDLECOLON   (1<<1)
+diff --git a/engine/platform/ios/haptic_ios.m b/engine/platform/ios/haptic_ios.m
+new file mode 100644
+index 0000000..a5a9be7
+--- /dev/null
++++ b/engine/platform/ios/haptic_ios.m
+@@ -0,0 +1,28 @@
++/*
++haptic_ios.m - a light tap from the phone when FIRE is pressed
++
++This program is free software: you can redistribute it and/or modify
++it under the terms of the GNU General Public License as published by
++the Free Software Foundation, either version 3 of the License, or
++(at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++GNU General Public License for more details.
++*/
++
++#include "xash3d_types.h"
++#import <UIKit/UIKit.h>
++#include "platform/platform.h"
++
++void IOS_HapticTap( void )
++{
++	static UIImpactFeedbackGenerator *tap;
++
++	if( tap == nil )
++		tap = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
++
++	[tap impactOccurred];
++	[tap prepare]; // ready for the next shot
++}
+diff --git a/engine/platform/platform.h b/engine/platform/platform.h
+index eb24eba..e650e74 100644
+--- a/engine/platform/platform.h
++++ b/engine/platform/platform.h
+@@ -59,6 +59,7 @@ void IOS_PrepareView( void );
+ void IOS_PlainTextInput( void *window );
+ qboolean IOS_GyroEnable( qboolean on );
+ qboolean IOS_GyroRead( float rate[3] );
++void IOS_HapticTap( void );
+ #endif // XASH_IOS
+ 
+ #if XASH_WIN32 || XASH_LINUX
+diff --git a/engine/platform/sdl3/host_sdl3.c b/engine/platform/sdl3/host_sdl3.c
+index fba0fff..1b4ea90 100644
+--- a/engine/platform/sdl3/host_sdl3.c
++++ b/engine/platform/sdl3/host_sdl3.c
+@@ -244,6 +244,7 @@ static void SDLash_TouchEvent( const SDL_TouchFingerEvent *touch )
+ 		type = event_down;
+ 		break;
+ 	case SDL_EVENT_FINGER_UP:
++	case SDL_EVENT_FINGER_CANCELED: // the system took the touch, as when leaving the app
+ 		type = event_up;
+ 		break;
+ 	case SDL_EVENT_FINGER_MOTION:
+@@ -345,13 +346,58 @@ static void SDLash_EventHandler( const SDL_Event *ev )
+ 		break;
+ 	case SDL_EVENT_FINGER_DOWN:
+ 	case SDL_EVENT_FINGER_UP:
++	case SDL_EVENT_FINGER_CANCELED:
+ 	case SDL_EVENT_FINGER_MOTION:
+ 		SDLash_TouchEvent( &ev->tfinger );
+ 		break;
+ 	}
+ }
+ 
+-void Platform_RunEvents( void )
++#if XASH_IOS
++static SDL_AtomicInt in_background;
++
++// Runs inside iOS's own notification, before it takes the GPU away
++static bool SDLCALL SDLash_BackgroundWatch( void *userdata, SDL_Event *ev )
++{
++	if( ev->type == SDL_EVENT_DID_ENTER_BACKGROUND )
++	{
++		void (*finish)( void ) = (void (*)( void ))SDL_GL_GetProcAddress( "glFinish" );
++
++		SDL_SetAtomicInt( &in_background, 1 );
++		if( finish && SDL_GL_GetCurrentContext( ))
++			finish();
++	}
++	else if( ev->type == SDL_EVENT_WILL_ENTER_FOREGROUND || ev->type == SDL_EVENT_DID_ENTER_FOREGROUND )
++		SDL_SetAtomicInt( &in_background, 0 );
++
++	return true;
++}
++
++// iOS kills an app that uses the GPU from the background, and a map that is
++// still loading uploads its textures: stand still until the app is back.
++static void SDLash_WaitInBackground( void )
++{
++	static qboolean watching;
++
++	if( !watching )
++		watching = SDL_AddEventWatch( SDLash_BackgroundWatch, NULL );
++
++	if( !SDL_GetAtomicInt( &in_background ))
++		return;
++
++	Con_Reportf( "%s: waiting\n", __func__ );
++	SNDDMA_Activate( false );
++	while( SDL_GetAtomicInt( &in_background ) && !host.shutdown_issued )
++	{
++		SDL_Delay( 20 );
++		SDL_PumpEvents();
++	}
++	SNDDMA_Activate( true );
++	Con_Reportf( "%s: back\n", __func__ );
++}
++#endif // XASH_IOS
++
++static void SDLash_PollEvents( void )
+ {
+ 	SDL_Event ev;
+ 
+@@ -359,6 +405,15 @@ void Platform_RunEvents( void )
+ 		SDLash_EventHandler( &ev );
+ }
+ 
++void Platform_RunEvents( void )
++{
++	SDLash_PollEvents();
++#if XASH_IOS
++	SDLash_WaitInBackground();
++	SDLash_PollEvents();
++#endif
++}
++
+ /*
+ ========================
+ Platform_PreCreateMove

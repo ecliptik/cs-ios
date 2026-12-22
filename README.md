@@ -2,11 +2,12 @@
 
 The 1999 Counter-Strike betas, as they shipped, on an iPhone and a Mac. They
 run on [Xash3D FWGS](https://github.com/FWGS/xash3d-fwgs) through a small
-interface layer. Beta 6.1 works today; 3.1, 4 and 5.2 are meant to follow as
-configurations of the same port.
+interface layer. Betas 6.1 and 5.2 work today, in one iPhone app with a picker
+and as separate Mac apps. The others are meant to follow as configurations of
+the same port.
 
 This is published as a reference. It is not a download: **no game data, no
-Valve binaries and no client source are included**, and **the 6.1 client is
+Valve binaries and no client source are included**, and **the clients are
 not provided**. To use any of it you need your own legal copy of Half-Life and
 of the betas, and the beta's client source, which this repo does not supply.
 
@@ -18,8 +19,8 @@ direction and review.
 | Path | What it is |
 |---|---|
 | `src/era1999/` | The client-interface layer. A 1999 `client.dll` exports six functions and expects the 1999 engine to do input, the view, movement prediction, player state, studio events and temporary entities itself. Xash3D expects a later client that does those. era1999 does that work the way the 1999 engine did (defaults are the WON engine's, 1.0.1.6) and translates the 1999 engine-function table and `client_data_t` to Xash3D's layout. |
-| `patches/xash/` | Two patches to Xash3D FWGS: a UIScene launcher for current iOS SDKs, and a server browser that finds 1999 servers (their details query and reply) and queries listed servers directly when broadcasts can't reach them. |
-| `config/` | Touch layout, platform settings, English strings for Xash3D's menu (our own wording), and the Mac entitlements. |
+| `patches/xash/` | Patches to Xash3D FWGS and its menu: a UIScene launcher for current iOS SDKs, one app for several betas, a server browser that finds 1999 servers, touch and gyro aiming, a floating stick and round buttons, a larger crosshair on phones, and safe behavior when the app goes to the background. |
+| `config/` | One small file per beta (`betas/`), touch layouts, platform settings, English strings for Xash3D's menu (our own wording), and the Mac entitlements. |
 | `scripts/` | Build, sign and package: the client dylib, the iOS app, the Mac app, the app icon and a notarized DMG. |
 
 The rule throughout: only platform glue changes (engine port, interface layer,
@@ -31,8 +32,15 @@ You need macOS with Xcode, your own game data, and the beta's client source.
 
 1. **Engine.** Clone Xash3D FWGS (tested at `5d406526`) into
    `third_party/xash3d-fwgs` with its submodules, and SDL3 3.4.18 built as an
-   xcframework into `third_party/xash3d-fwgs/SDL3.xcframework`. Apply
-   `patches/xash/*.patch` with `git apply`.
+   xcframework into `third_party/xash3d-fwgs/SDL3.xcframework`. Apply the
+   patches with `git apply`, in this order (P is this repo's `patches/xash`):
+   ```sh
+   for p in launcher-uiscene one-app-many-betas server-browser-1999-and-lan no-console-on-the-phone \
+            touch-aim-and-gyro crosshair-size round-touch-controls; do git apply "$P/$p.patch"; done
+   cd 3rdparty/mainui
+   for p in mainui-csbeta-folders mainui-connection-lost mainui-touch-presets mainui-vibrate-on-fire; do
+     git apply "$P/$p.patch"; done
+   ```
 2. **Mac engine.** From `third_party/xash3d-fwgs`, with
    `F=SDL3.xcframework/macos-arm64_x86_64/SDL3.framework`:
    ```sh
@@ -44,7 +52,8 @@ You need macOS with Xcode, your own game data, and the beta's client source.
    Keep the iOS and macOS builds apart: an iOS install into that folder puts
    iOS libraries in the Mac app, and Gatekeeper then rejects it. The scripts
    check for this.
-3. **Client.** Point `CLIENT_SRC` at the beta's client source and `SDK` at
+3. **Client.** Put each beta's client source in `clients/client61/src` and
+   `clients/client52/src` (or set `CLIENTS`), and point `SDK` at
    Valve's [HLSDK](https://github.com/ValveSoftware/halflife) with the client's
    header changes, then `scripts/build-client.sh macos|ios|iossim`.
 4. **Game data.** Put your own Half-Life install with the beta in
@@ -71,5 +80,5 @@ You need macOS with Xcode, your own game data, and the beta's client source.
 
 The code in this repo is MIT licensed (see `LICENSE`). The patches in
 `patches/xash/` modify Xash3D FWGS and are licensed under the GNU GPL, version
-3 or later, as Xash3D FWGS is. Half-Life, Counter-Strike and their data belong
+3 or later, as Xash3D FWGS is, except the files in them marked version 3 only. Half-Life, Counter-Strike and their data belong
 to Valve; none of it is here.

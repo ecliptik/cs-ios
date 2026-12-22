@@ -1,0 +1,102 @@
+diff --git a/menus/TouchOptions.cpp b/menus/TouchOptions.cpp
+index 1f6f6db..3768834 100644
+--- a/menus/TouchOptions.cpp
++++ b/menus/TouchOptions.cpp
+@@ -135,6 +135,16 @@ UI_TouchOptions_SetConfig
+ */
+ void CMenuTouchOptions::SaveAndPopMenu( void )
+ {
++	// saved with the touch profile, not with the other settings
++	static const char *const cvars[] = { "touch_yaw", "touch_pitch", "touch_sidezone", "touch_forwardzone",
++		"touch_nonlinear_look", "touch_pow_factor", "touch_pow_mult", "touch_exp_mult", "touch_grid_count", "touch_grid_enable" };
++	const int count = sizeof( cvars ) / sizeof( cvars[0] );
++	float before[count];
++	bool changed = false;
++
++	for( int i = 0; i < count; i++ )
++		before[i] = EngFuncs::GetCvarFloat( cvars[i] );
++
+ 	grid.WriteCvar();
+ 	gridsize.WriteCvar();
+ 	lookX.WriteCvar();
+@@ -149,24 +159,30 @@ void CMenuTouchOptions::SaveAndPopMenu( void )
+ 	multiplier.WriteCvar();
+ 	exponent.WriteCvar();
+ 
++	for( int i = 0; i < count; i++ )
++		changed |= fabs( before[i] - EngFuncs::GetCvarFloat( cvars[i] )) > 0.0001f;
++
++	if( changed )
++		EngFuncs::ClientCmd( 1, "touch_saveconfig\n" );
++
+ 	CMenuFramework::SaveAndPopMenu();
+ }
+ 
+ void CMenuTouchOptions::GetConfig( void )
+ {
+-	grid.UpdateEditable();
+-	gridsize.UpdateEditable();
+-	lookX.UpdateEditable();
+-	lookY.UpdateEditable();
+-	moveX.UpdateEditable();
+-	moveY.UpdateEditable();
+-	enable.UpdateEditable();
+-	nomouse.UpdateEditable();
+-	safearea.UpdateEditable();
+-	acceleration.UpdateEditable();
+-	power.UpdateEditable();
+-	multiplier.UpdateEditable();
+-	exponent.UpdateEditable();
++	grid.Reload();
++	gridsize.Reload();
++	lookX.Reload();
++	lookY.Reload();
++	moveX.Reload();
++	moveY.Reload();
++	enable.Reload();
++	nomouse.Reload();
++	safearea.Reload();
++	acceleration.Reload();
++	power.Reload();
++	multiplier.Reload();
++	exponent.Reload();
+ }
+ 
+ void CMenuTouchOptions::ResetMsgBox()
+@@ -191,10 +207,13 @@ void CMenuTouchOptions::Apply()
+ 	if( i > 0 && i < model.firstProfile - 1 )
+ 	{
+ 		char command[256];
+-		const char *curconfig = EngFuncs::GetCvarString( "touch_config_file" );
+ 		snprintf( command, sizeof( command ), "exec \"touch_presets/%s\"\n", model[i].Get());
+ 		EngFuncs::ClientCmd( 1, command );
+ 
++		// a preset becomes a profile of its own, and never replaces the current one
++		EngFuncs::CvarSetStringF( "touch_config_file", "touch_profiles/%s.cfg", model[i].Get());
++		const char *curconfig = EngFuncs::GetCvarString( "touch_config_file" );
++
+ 		while( EngFuncs::FileExists( curconfig, true ) )
+ 		{
+ 			char copystring[256];
+@@ -208,6 +227,8 @@ void CMenuTouchOptions::Apply()
+ 			EngFuncs::CvarSetString( "touch_config_file", copystring );
+ 			curconfig = EngFuncs::GetCvarString( "touch_config_file" );
+ 		}
++
++		EngFuncs::ClientCmd( 1, "touch_saveconfig\n" );
+ 	}
+ 	else if( i == model.firstProfile )
+ 		EngFuncs::ClientCmd( 1, "exec touch.cfg\n" );
+@@ -443,4 +464,11 @@ void CMenuTouchOptions::_VidInit( void )
+ 
+ }
+ 
+-ADD_MENU( menu_touchoptions, CMenuTouchOptions, UI_TouchOptions_Menu );
++ADD_MENU3( menu_touchoptions, CMenuTouchOptions, UI_TouchOptions_Menu );
++
++void UI_TouchOptions_Menu( void )
++{
++	// the engine reads the profile when a game starts; show and change the real values before that
++	EngFuncs::ClientCmd( 1, "touch_loadconfig\n" );
++	menu_touchoptions->Show();
++}

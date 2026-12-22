@@ -1,0 +1,238 @@
+diff --git a/engine/client/input.h b/engine/client/input.h
+index 8d733c1..32df7db 100644
+--- a/engine/client/input.h
++++ b/engine/client/input.h
+@@ -83,6 +83,7 @@ static inline void Touch_ResetDefaultButtons( void ) { }
+ static inline int IN_TouchEvent( touchEventType type, int fingerID, float x, float y, float dx, float dy ) { return 0; }
+ static inline void Touch_KeyEvent( int key, int down ) { }
+ static inline qboolean Touch_WantVisibleCursor( void ) { return false; }
++static inline qboolean Touch_IsBusy( void ) { return false; }
+ static inline void Touch_NotifyResize( void ) { }
+ #else
+ void Touch_Draw( void );
+@@ -99,6 +100,7 @@ void Touch_ResetDefaultButtons( void );
+ int IN_TouchEvent( touchEventType type, int fingerID, float x, float y, float dx, float dy );
+ void Touch_KeyEvent( int key, int down );
+ qboolean Touch_WantVisibleCursor( void );
++qboolean Touch_IsBusy( void );
+ void Touch_NotifyResize( void );
+ #endif
+ 
+diff --git a/engine/client/input/in_gyro.c b/engine/client/input/in_gyro.c
+index 553e78e..d544576 100644
+--- a/engine/client/input/in_gyro.c
++++ b/engine/client/input/in_gyro.c
+@@ -115,6 +115,23 @@ void IN_GyroFinalizeMove( float *fw, float *side, float *dpitch, float *dyaw )
+ {
+ 	vec3_t mapped_speed;
+ 
++#if XASH_IOS
++	// only while playing: not in a menu, the console, the number pad or the layout editor
++	qboolean want = gyro_enable.value && gyro_available.value && cls.key_dest == key_game
++		&& cls.state == ca_active && !cl.paused && !Touch_IsBusy();
++
++	if( gyro_available.value )
++		IOS_GyroEnable( want );
++
++	// the first frame after a long stop has no usable frame time
++	if( !want || host.realframetime > 0.1 || !IOS_GyroRead( gyro_speed ))
++	{
++		VectorClear( gyro_speed );
++		VectorClear( gyro_speed_display );
++		return;
++	}
++#endif
++
+ 	if( !gyro_enable.value || !gyro_available.value )
+ 		return;
+ 
+diff --git a/engine/client/input/in_touch.c b/engine/client/input/in_touch.c
+index ad53218..47f2cce 100644
+--- a/engine/client/input/in_touch.c
++++ b/engine/client/input/in_touch.c
+@@ -365,6 +365,20 @@ void Touch_WriteConfig( void )
+ 	}
+ }
+ 
++/*
++=================
++Touch_SaveConfig_f
++
++save a preset or settings picked in the menu, which don't count as a change
++=================
++*/
++static void Touch_SaveConfig_f( void )
++{
++	Touch_InitConfig();
++	touch.configchanged = true;
++	Touch_WriteConfig();
++}
++
+ /*
+ =================
+ Touch_ExportConfig_f
+@@ -1240,6 +1254,8 @@ void Touch_Init( void )
+ 	Cmd_AddRestrictedCommand( "touch_setclientonly", Touch_SetClientOnly_f, "when 1, only client buttons are shown" );
+ 	Cmd_AddRestrictedCommand( "touch_reloadconfig", Touch_ReloadConfig_f, "load config, not saving changes" );
+ 	Cmd_AddRestrictedCommand( "touch_writeconfig", Touch_WriteConfig, "save current config" );
++	Cmd_AddRestrictedCommand( "touch_saveconfig", Touch_SaveConfig_f, "save current config even if no button changed" );
++	Cmd_AddRestrictedCommand( "touch_loadconfig", Touch_InitConfig, "load current config if no game did it yet" );
+ 	Cmd_AddRestrictedCommand( "touch_deleteprofile", Touch_DeleteProfile_f, "delete profile by name" );
+ 	Cmd_AddRestrictedCommand( "touch_generate_code", Touch_GenerateCode_f, "create code sample for mobility API" );
+ 	Cmd_AddCommand( "touch_fade", Touch_Fade_f, "start fade animation for selected buttons" );
+@@ -2435,6 +2451,12 @@ void Touch_KeyEvent( int key, int down )
+ 	ly = y;
+ }
+ 
++// a finger is needed for something other than playing: layout editor or number pad
++qboolean Touch_IsBusy( void )
++{
++	return touch.state != state_none || touch.clientonly;
++}
++
+ qboolean Touch_WantVisibleCursor( void )
+ {
+ 	return ( touch_enable.value && touch_emulate.value ) || touch.clientonly || touch_in_menu.value;
+@@ -2464,6 +2486,8 @@ void Touch_Shutdown( void )
+ 	Cmd_RemoveCommand( "touch_setclientonly" );
+ 	Cmd_RemoveCommand( "touch_reloadconfig" );
+ 	Cmd_RemoveCommand( "touch_writeconfig" );
++	Cmd_RemoveCommand( "touch_saveconfig" );
++	Cmd_RemoveCommand( "touch_loadconfig" );
+ 	Cmd_RemoveCommand( "touch_generate_code" );
+ 
+ 	touch.initialized = false;
+diff --git a/engine/platform/ios/gyro_ios.m b/engine/platform/ios/gyro_ios.m
+new file mode 100644
+index 0000000..c7ea8eb
+--- /dev/null
++++ b/engine/platform/ios/gyro_ios.m
+@@ -0,0 +1,57 @@
++/*
++gyro_ios.m - gyro aiming on iOS
++Shared with another iOS port (GNU GPL version 3)
++
++Reads CoreMotion's bias-corrected rotation rate, so the view doesn't drift
++while the phone is held still. SDL's sensor gives the raw, uncorrected rate.
++
++This program is free software: you can redistribute it and/or modify
++it under the terms of the GNU General Public License as published by
++the Free Software Foundation, version 3 of the License.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++GNU General Public License for more details.
++*/
++
++#include "xash3d_types.h"
++#import <CoreMotion/CoreMotion.h>
++#include "platform/platform.h"
++
++static CMMotionManager *motion_manager;
++
++// Starts or stops motion updates; returns whether this device has them.
++qboolean IOS_GyroEnable( qboolean on )
++{
++	if( motion_manager == nil )
++	{
++		motion_manager = [[CMMotionManager alloc] init];
++		motion_manager.deviceMotionUpdateInterval = 1.0 / 120.0;
++	}
++
++	if( !motion_manager.deviceMotionAvailable )
++		return false;
++
++	if( on && !motion_manager.deviceMotionActive )
++		[motion_manager startDeviceMotionUpdates];
++	else if( !on && motion_manager.deviceMotionActive )
++		[motion_manager stopDeviceMotionUpdates];
++
++	return true;
++}
++
++// The latest rotation rate in radians per second, about the device's
++// portrait axes (x to the right, y up, z out of the screen).
++qboolean IOS_GyroRead( float rate[3] )
++{
++	CMDeviceMotion *motion = motion_manager.deviceMotion;
++
++	if( motion == nil )
++		return false;
++
++	rate[0] = motion.rotationRate.x;
++	rate[1] = motion.rotationRate.y;
++	rate[2] = motion.rotationRate.z;
++	return true;
++}
+diff --git a/engine/platform/platform.h b/engine/platform/platform.h
+index 531b237..eb24eba 100644
+--- a/engine/platform/platform.h
++++ b/engine/platform/platform.h
+@@ -57,6 +57,8 @@ const char *IOS_GetExecDir( void );
+ void IOS_GetWindowInsets( void *window, float insets[4] );
+ void IOS_PrepareView( void );
+ void IOS_PlainTextInput( void *window );
++qboolean IOS_GyroEnable( qboolean on );
++qboolean IOS_GyroRead( float rate[3] );
+ #endif // XASH_IOS
+ 
+ #if XASH_WIN32 || XASH_LINUX
+diff --git a/engine/platform/sdl3/host_sdl3.c b/engine/platform/sdl3/host_sdl3.c
+index 7908c8b..fba0fff 100644
+--- a/engine/platform/sdl3/host_sdl3.c
++++ b/engine/platform/sdl3/host_sdl3.c
+@@ -281,6 +281,14 @@ static void SDLash_EventHandler( const SDL_Event *ev )
+ 			Cvar_DirectSet( &vid_maximized, "0" );
+ 		break;
+ 	case SDL_EVENT_WINDOW_MINIMIZED:
++#if XASH_IOS
++		// iOS closes apps in the background without telling them: keep the player's settings now
++		if( host.config_executed && host.status != HOST_SLEEP )
++		{
++			Host_WriteConfig();
++			Touch_WriteConfig();
++		}
++#endif
+ 		host.status = HOST_SLEEP;
+ 		Cvar_DirectSet( &vid_maximized, "0" );
+ 		break;
+diff --git a/engine/platform/sdl3/sensor_sdl3.c b/engine/platform/sdl3/sensor_sdl3.c
+index c84180f..4371f03 100644
+--- a/engine/platform/sdl3/sensor_sdl3.c
++++ b/engine/platform/sdl3/sensor_sdl3.c
+@@ -28,6 +28,9 @@ SDLash_InitSensors
+ */
+ void SDLash_InitSensors( void )
+ {
++#if XASH_IOS
++	return; // see gyro_ios.m
++#endif
+ 	if( SDL_InitSubSystem( SDL_INIT_SENSOR ))
+ 	{
+ 		int num_sensors;
+@@ -80,7 +83,11 @@ SDLash_GyroIsAvailable
+ */
+ qboolean SDLash_GyroIsAvailable( void )
+ {
++#if XASH_IOS
++	return IOS_GyroEnable( false );
++#else
+ 	return( g_system_gyro != NULL );
++#endif
+ }
+ 
+ /*
+diff --git a/engine/wscript b/engine/wscript
+index b02d433..e86bf73 100644
+--- a/engine/wscript
++++ b/engine/wscript
+@@ -28,7 +28,7 @@
+ 
+ def get_frameworks(env):
+ 	if env.IOS:
+-		return ['Foundation', 'UIKit', 'Security', 'AdSupport', 'AppTrackingTransparency']
++		return ['Foundation', 'UIKit', 'Security', 'CoreMotion', 'AdSupport', 'AppTrackingTransparency']
+ 	if env.DEST_OS == 'darwin':
+ 		return ['IOKit', 'CoreFoundation']
+ 	return []

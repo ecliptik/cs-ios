@@ -18,7 +18,8 @@ extern "C" const size_t era_sdk_centerprint_offset;
 /*
  * Xash3D passes the SDK's table, which has pfnDrawSetTextColor between
  * DrawConsoleString and DrawConsoleStringLen. The 1999 table has no such
- * member (see the client's own APIProxy.h), so every member after it sits one slot earlier. Rebuild the
+ * member (see the client's own
+ * APIProxy.h), so every member after it sits one slot earlier. Rebuild the
  * table in the client's layout: everything before the gap as is, everything
  * after it shifted down by one pointer.
  */
@@ -39,7 +40,11 @@ ERA_EXPORT int Initialize(void *sdk_table, int iVersion)
 	memcpy((char *)&era_table + gap, (const char *)sdk_table + gap + ptr,
 	       sizeof(era_table) - gap);
 
-	return Client_Initialize(&era_table, iVersion);
+	/* Xash3D passes its own interface version, 7. A shipped 1999 client accepts
+	 * only 6, and the table is in the client's layout by now, so pass the
+	 * version the client's own header names. */
+	(void)iVersion;
+	return Client_Initialize(&era_table, CLDLL_INTERFACE_VERSION);
 }
 
 ERA_EXPORT void HUD_Init(void)

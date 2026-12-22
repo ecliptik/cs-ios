@@ -3,7 +3,8 @@
 # with the beta's own client and the era1999 layer, and your own game data
 # copied in at build time (never from git).
 #
-#   scripts/build-mac.sh        # build/mac/CS Beta 6.1.app
+#   scripts/build-mac.sh           # build/mac/CS Beta 6.1.app
+#   BETA=52 scripts/build-mac.sh   # another beta (config/betas/)
 #
 # Needs the macOS engine build in work/xash/build-macos/bin (README.md)
 # and the data in gamedata/hl-csbeta/Half-Life. Player settings, logs and
@@ -11,9 +12,7 @@
 set -e
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
-BETA=${BETA:-61}
-BETA_DIR=${BETA_DIR:-cstrike-b61}
-NAME=${APP_NAME:-CS Beta 6.1}
+. "$ROOT/scripts/beta.sh"
 ENGINE=$ROOT/work/xash/build-macos/bin
 HL=$ROOT/gamedata/hl-csbeta/Half-Life
 APP=$ROOT/build/mac/$NAME.app
@@ -28,7 +27,7 @@ for f in "$ENGINE/xash3d" "$ENGINE"/*.dylib; do
 done
 [ -d "$HL/$BETA_DIR" ] || { echo "no game data at $HL/$BETA_DIR" >&2; exit 1; }
 
-BETA=$BETA "$ROOT/scripts/build-client.sh" macos
+"$ROOT/scripts/build-client.sh" macos
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/cstrike/cl_dlls"
@@ -41,7 +40,7 @@ cp "$ENGINE/valve/extras.pk3" "$APP/Contents/Resources/"
 # The beta's client with era1999, our platform settings, favorites.
 cp "$ROOT/build/macos/client_arm64.dylib" "$APP/Contents/Resources/cstrike/cl_dlls/"
 cp -R "$ROOT/config/cstrike/." "$APP/Contents/Resources/cstrike/"
-rm -f "$APP/Contents/Resources/cstrike/touch.cfg"   # phones only
+rm -rf "$APP/Contents/Resources/cstrike/touch.cfg" "$APP/Contents/Resources/cstrike/touch_presets"   # phones only
 : > "$APP/Contents/Resources/favorite_servers.lst"
 for srv in ${FAVORITE_SERVERS:-}; do echo "$srv gs" >> "$APP/Contents/Resources/favorite_servers.lst"; done
 L=$APP/Contents/Resources/local.cfg; : > "$L"
@@ -91,7 +90,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <dict>
 	<key>CFBundleName</key><string>$NAME</string>
 	<key>CFBundleDisplayName</key><string>$NAME</string>
-	<key>CFBundleIdentifier</key><string>${BUNDLE_ID:-local.cs-ios}.mac</string>
+	<key>CFBundleIdentifier</key><string>${BUNDLE_ID:-local.cs-ios}$BETA_ID_SUFFIX.mac</string>
 	<key>CFBundleExecutable</key><string>launch</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundlePackageType</key><string>APPL</string>

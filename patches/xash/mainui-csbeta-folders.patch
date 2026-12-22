@@ -1,0 +1,24 @@
+diff --git a/menus/ServerBrowser.cpp b/menus/ServerBrowser.cpp
+index 4115084..dbf3c2e 100644
+--- a/menus/ServerBrowser.cpp
++++ b/menus/ServerBrowser.cpp
+@@ -1530,10 +1530,18 @@ void CMenuServerBrowser::Hide()
+ 	CMenuFramework::Hide();
+ }
+ 
++// the 1999 betas all ran in "cstrike"; side by side they need folders of their own (csbeta52)
++static bool IsCSBetaFolder( const char *dir )
++{
++	return !stricmp( dir, "cstrike" ) || !strnicmp( dir, "csbeta", 6 );
++}
++
+ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
+ {
+ #ifndef XASH_ALL_SERVERS
+-	if( stricmp( gMenu.m_gameinfo.gamefolder, Info_ValueForKey( info, "gamedir" )) != 0 )
++	const char *serverdir = Info_ValueForKey( info, "gamedir" );
++	if( stricmp( gMenu.m_gameinfo.gamefolder, serverdir ) != 0 &&
++		!( IsCSBetaFolder( gMenu.m_gameinfo.gamefolder ) && IsCSBetaFolder( serverdir )))
+ 		return;
+ #endif
+ 

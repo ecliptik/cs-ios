@@ -1,0 +1,66 @@
+diff --git a/menus/ConnectionProgress.cpp b/menus/ConnectionProgress.cpp
+index 3581908..48e582f 100644
+--- a/menus/ConnectionProgress.cpp
++++ b/menus/ConnectionProgress.cpp
+@@ -150,7 +150,7 @@ bool CMenuConnectionProgress::KeyDown( int key )
+ 		dialog.Show();
+ 		PlayLocalSound( uiStatic.sounds[SND_OUT] );
+ 	}
+-	else if( UI::Key::IsConsole( key ))
++	else if( UI::Key::IsConsole( key ) && gpGlobals->developer )
+ 	{
+ 		consoleButton.onReleased( &consoleButton );
+ 		PlayLocalSound( uiStatic.sounds[SND_LAUNCH] );
+@@ -283,8 +283,8 @@ void CMenuConnectionProgress::_VidInit( void )
+ 	consoleButton.SetRect( 188, cursor, UI_BUTTONS_WIDTH / 2, UI_BUTTONS_HEIGHT );
+ 	disconnectButton.SetRect( 338, cursor, UI_BUTTONS_WIDTH / 2, UI_BUTTONS_HEIGHT );
+ 
+-	if( gpGlobals->developer )
+-		consoleButton.Hide();
++	// with the console allowed, connecting shows it anyway; without it there's none to open
++	consoleButton.Hide();
+ 
+ 	cursor -= 30;
+ 	commonProgress.SetRect( 20, cursor, 600, 20 );
+@@ -337,6 +337,41 @@ void CMenuConnectionProgress::Draw( void )
+ 
+ ADD_MENU3( menu_connectionprogress, CMenuConnectionProgress, UI_ConnectionProgress_f );
+ 
++// The engine lost the server or never reached it: say why, offer to reconnect.
++static void UI_ConnectionLost_f( void )
++{
++	static CMenuYesNoMessageBox msgBox;
++	static char msg[256];
++	static bool init;
++
++	// take the progress window down first
++	if( menu_connectionprogress->IsVisible() )
++		menu_connectionprogress->Hide();
++	menu_connectionprogress->m_iState = STATE_NONE;
++	menu_connectionprogress->m_iSource = SOURCE_CONSOLE;
++
++	if( !UI_IsVisible() )
++	{
++		UI_SetActiveMenu( true );
++		UI_Main_Menu();
++	}
++
++	if( !init )
++	{
++		// no picture: the stock button art has no words for these
++		msgBox.SetPositiveButton( L( "Reconnect" ), (EDefaultBtns)-1, 40 );
++		msgBox.SetNegativeButton( L( "Menu" ), (EDefaultBtns)-1, 40 );
++		msgBox.onPositive.SetCommand( false, "retry\n" );
++		init = true;
++	}
++
++	snprintf( msg, sizeof( msg ), "%s\n%s", L( EngFuncs::CmdArgv( 1 )), EngFuncs::CmdArgv( 2 ));
++	msgBox.SetMessage( msg );
++	msgBox.Show();
++}
++
++ADD_COMMAND( menu_connectionlost, UI_ConnectionLost_f );
++
+ // exports
+ void UI_ConnectionProgress_Disconnect( void )
+ {

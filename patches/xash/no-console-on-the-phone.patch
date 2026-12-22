@@ -1,0 +1,437 @@
+diff --git a/engine/client/cl_main.c b/engine/client/cl_main.c
+index 2662e0f..d37ccb8 100644
+--- a/engine/client/cl_main.c
++++ b/engine/client/cl_main.c
+@@ -26,6 +26,7 @@ GNU General Public License for more details.
+ #include "multi_emulator.h"
+ 
+ #define CL_CONNECTION_TIMEOUT 15.0f
++#define CL_RESUME_TIMEOUT     8.0   // seconds the server has to answer after the app comes back
+ #define CL_CONNECTION_RETRIES 5
+ #define CL_TEST_RETRIES       5
+ 
+@@ -1424,7 +1425,7 @@ static void CL_CheckForResend( void )
+ 
+ 	if( res == NET_EAI_NONAME )
+ 	{
+-		CL_Disconnect();
++		CL_ConnectionLost( "The server's address wasn't found." );
+ 		return;
+ 	}
+ 
+@@ -1453,7 +1454,7 @@ static void CL_CheckForResend( void )
+ 		if( cls.connect_retry >= CL_CONNECTION_RETRIES )
+ 		{
+ 			Con_DPrintf( S_ERROR "%s: couldn't connect\n", __func__ );
+-			CL_Disconnect();
++			CL_ConnectionLost( "The server didn't answer." );
+ 			return;
+ 		}
+ 
+@@ -1500,6 +1501,63 @@ static qboolean CL_StringToProtocol( const char *s, connprotocol_t *proto )
+ 	return false;
+ }
+ 
++/*
++================
++CL_ShowConnecting
++
++With the console allowed, connecting shows it. Without it the player gets the
++menu's progress window instead: it has a Disconnect button and no keyboard.
++================
++*/
++static void CL_ShowConnecting( void )
++{
++	if( host.allow_console_init )
++	{
++		UI_SetActiveMenu( false );
++		Key_SetKeyDest( key_console );
++		return;
++	}
++
++	if( cls.key_dest != key_menu )
++		UI_SetActiveMenu( true );
++	UI_ConnectionProgress_Connect( cls.servername );
++}
++
++/*
++================
++CL_ConnectionLost
++
++Disconnect, then say why in the menu and offer to reconnect. In developer mode
++the console says it instead.
++================
++*/
++void CL_ConnectionLost( const char *reason )
++{
++	const char *title = cls.state == ca_connecting ? "Can't connect." : "Connection lost.";
++	char text[128];
++	size_t len = 0;
++
++	// the reason may come from the server and goes through the command buffer
++	for( const char *s = reason; *s && len < sizeof( text ) - 1; s++ )
++	{
++		byte c = *s;
++
++		if( isalnum( c ) || strchr( " .,:!?'()-", c ))
++			text[len++] = c;
++		else if( c <= ' ' && len > 0 )
++			text[len++] = ' ';
++	}
++	text[len] = '\0';
++
++	CL_Disconnect();
++
++	if( !host.allow_console_init )
++	{
++		UI_SetActiveMenu( true );
++		Cbuf_AddTextf( "menu_connectionlost \"%s\" \"%s\"\n", title, text );
++	}
++}
++
+ /*
+ ================
+ CL_Connect_f
+@@ -1528,13 +1586,11 @@ static void CL_Connect_f( void )
+ 	Con_Printf( "server %s\n", server );
+ 	CL_Disconnect();
+ 
+-	// TESTTEST: a see console during connection
+-	UI_SetActiveMenu( false );
+-	Key_SetKeyDest( key_console );
+-
+ 	cls.state = ca_connecting;
+-	cls.net_protocol = proto;
++	cls.net_protocol = cls.serverproto = proto;
++	cls.resume_time = 0;
+ 	Q_strncpy( cls.servername, server, sizeof( cls.servername ));
++	CL_ShowConnecting();
+ 	cls.connect_time = MAX_HEARTBEAT; // CL_CheckForResend() will fire immediately
+ 	cls.max_fragment_size = FRAGMENT_MAX_SIZE; // guess a we can establish connection with maximum fragment size
+ 	cls.connect_retry = 0;
+@@ -1815,6 +1871,10 @@ void CL_Disconnect_f( void )
+ 	if( Host_IsLocalClient( ))
+ 		Host_EndGame( true, "disconnected from server\n" );
+ 	else CL_Disconnect();
++
++	// the player gave up connecting: take the progress window down
++	if( !host.allow_console_init )
++		UI_ConnectionProgress_Disconnect();
+ }
+ 
+ void CL_Crashed( void )
+@@ -2001,10 +2061,10 @@ static void CL_Retry_f( void )
+ 	Con_Printf( "Commencing connection retry to %s\n", cls.servername );
+ 	CL_Disconnect();
+ 
+-	UI_SetActiveMenu( false );
+-	Key_SetKeyDest( key_console );
+-
+ 	cls.state = ca_connecting;
++	cls.net_protocol = cls.serverproto; // CL_Disconnect forgets it
++	cls.resume_time = 0;
++	CL_ShowConnecting();
+ 	cls.connect_time = MAX_HEARTBEAT; // CL_CheckForResend() will fire immediately
+ 	cls.max_fragment_size = FRAGMENT_MAX_SIZE;
+ 	cls.connect_retry = 0;
+@@ -3169,7 +3229,19 @@ static void CL_ReadPackets( void )
+ 		if( host.realtime - cls.netchan.last_received > cl_timeout.value )
+ 		{
+ 			Con_Printf( "\nServer connection timed out.\n" );
+-			CL_Disconnect();
++			CL_ConnectionLost( "Timed out." );
++			return;
++		}
++
++		// back from the background and the server says nothing: it dropped
++		// us while we were away, don't wait the whole timeout for it
++		if( cls.resume_time && cls.resume_sequence != cls.netchan.incoming_sequence )
++			cls.resume_time = 0;
++		else if( cls.resume_time && Platform_DoubleTime() - cls.resume_time > CL_RESUME_TIMEOUT )
++		{
++			cls.resume_time = 0;
++			Con_Printf( "\nServer dropped us while the app was in the background.\n" );
++			CL_ConnectionLost( "Timed out while you were away." );
+ 			return;
+ 		}
+ 	}
+diff --git a/engine/client/client.h b/engine/client/client.h
+index ecb69a1..50a3987 100644
+--- a/engine/client/client.h
++++ b/engine/client/client.h
+@@ -568,6 +568,9 @@ typedef struct
+ 
+ 	// connection information
+ 	char		servername[MAX_QPATH];	// name of server from original connect
++	connprotocol_t	serverproto;		// its protocol, kept for "retry" after a disconnect
++	double		resume_time;		// Platform_DoubleTime when the app came back from the background, 0 if checked
++	uint		resume_sequence;	// last packet from the server at that time
+ 	double		connect_time;		// for connection retransmits
+ 	int		max_fragment_size;		// we needs to test a real network bandwidth
+ 	int		connect_retry;		// how many times we send a connect packet to the server
+@@ -1124,6 +1127,7 @@ qboolean Con_FixedFont( void );
+ void Con_VidInit( void );
+ void Con_Shutdown( void );
+ void Con_ToggleConsole_f( void );
++qboolean Con_CanOpen( void );
+ void Con_ClearNotify( void );
+ void Con_DrawDebug( void );
+ void Con_RunConsole( void );
+@@ -1198,6 +1202,7 @@ void UI_ResetPing( void );
+ qboolean UI_ShowMessageBox( const char *text );
+ void UI_AddTouchButtonToList( const char *name, const char *texture, const char *command, unsigned char *color, int flags );
+ void UI_ConnectionProgress_Disconnect( void );
++void CL_ConnectionLost( const char *reason );
+ void UI_ConnectionProgress_Download( const char *pszFileName, const char *pszServerName, const char *pszServerPath, int iCurrent, int iTotal, const char *comment );
+ void UI_ConnectionProgress_DownloadEnd( void );
+ void UI_ConnectionProgress_Precache( void );
+diff --git a/engine/client/console.c b/engine/client/console.c
+index 8afd70b..09aa1f7 100644
+--- a/engine/client/console.c
++++ b/engine/client/console.c
+@@ -75,6 +75,7 @@ enum
+ 	CON_BUTTON_SELECT_ALL,
+ 	CON_BUTTON_COPY,
+ 	CON_BUTTON_PASTE,
++	CON_BUTTON_CLOSE,
+ 	CON_BUTTON_COUNT
+ };
+ 
+@@ -83,6 +84,7 @@ static const char *const con_buttons[CON_BUTTON_COUNT] =
+ 	"Select all",
+ 	"Copy",
+ 	"Paste",
++	"Close",
+ };
+ 
+ typedef struct
+@@ -300,6 +302,23 @@ static void Con_MessageMode2_f( void )
+ 	Key_SetKeyDest( key_message );
+ }
+ 
++/*
++================
++Con_CanOpen
++
++Online games allow the console for their messages. On a phone it covers the
++game and brings up the keyboard, so there only the player's own setting opens it.
++================
++*/
++qboolean Con_CanOpen( void )
++{
++#if XASH_MOBILE_PLATFORM
++	return host.allow_console_init;
++#else
++	return host.allow_console;
++#endif
++}
++
+ /*
+ ================
+ Con_ToggleConsole_f
+@@ -310,6 +329,9 @@ void Con_ToggleConsole_f( void )
+ 	if( !host.allow_console || UI_CreditsActive( ))
+ 		return; // disabled
+ 
++	if( cls.key_dest != key_console && !Con_CanOpen( ))
++		return;
++
+ 	SCR_EndLoadingPlaque();
+ 
+ 	// show console only in game, from menu, or to close console
+@@ -1851,6 +1873,9 @@ static void Con_MouseClick( void )
+ 		Field_Paste( &con.input );
+ 		Con_InputCompletion();
+ 		return;
++	case CON_BUTTON_CLOSE:
++		Key_Console( K_ESCAPE );
++		return;
+ 	}
+ 
+ 	Con_ClearSelection();
+@@ -2426,6 +2451,10 @@ void Con_DrawConsole( void )
+ 	if( cls.state != ca_disconnected && ( cls.changelevel || cls.changedemo ))
+ 		return;
+ 
++	// the menu's progress window is up, don't draw the loading picture over it
++	if( !host.allow_console_init && cls.state == ca_connecting && cls.key_dest == key_menu )
++		return;
++
+ 	// check for console width changes from a vid mode change
+ 	Con_CheckResize ();
+ 
+@@ -2450,7 +2479,12 @@ void Con_DrawConsole( void )
+ 	switch( cls.state )
+ 	{
+ 	case ca_disconnected:
+-		if( cls.key_dest != key_menu )
++		if( cls.key_dest != key_menu && !host.allow_console_init )
++		{
++			// never leave a player without a menu here
++			UI_SetActiveMenu( true );
++		}
++		else if( cls.key_dest != key_menu )
+ 		{
+ 			Con_DrawSolidConsole( refState.height );
+ 			Key_SetKeyDest( key_console );
+diff --git a/engine/client/dll_int/cl_gameui.c b/engine/client/dll_int/cl_gameui.c
+index 1f83e67..fa9d6c5 100644
+--- a/engine/client/dll_int/cl_gameui.c
++++ b/engine/client/dll_int/cl_gameui.c
+@@ -58,7 +58,7 @@ void UI_UpdateMenu( float realtime )
+ 	gameui.globals->frametime = host.realframetime;
+ 	gameui.globals->demoplayback = cls.demoplayback;
+ 	gameui.globals->demorecording = cls.demorecording;
+-	gameui.globals->developer = host.allow_console;
++	gameui.globals->developer = Con_CanOpen();
+ 
+ 	gameui.dllFuncs.pfnRedraw( realtime );
+ 	UI_UpdateUserinfo();
+@@ -1446,7 +1446,7 @@ qboolean UI_LoadProgs( void )
+ 	UI_ConvertGameInfo( &gameui.gameInfo, FI->GameInfo ); // current gameinfo
+ 
+ 	// setup globals
+-	gameui.globals->developer = host.allow_console;
++	gameui.globals->developer = Con_CanOpen();
+ 
+ 	// initialize game
+ 	gameui.dllFuncs.pfnInit();
+diff --git a/engine/client/input/in_keys.c b/engine/client/input/in_keys.c
+index 82f733b..cb2854d 100644
+--- a/engine/client/input/in_keys.c
++++ b/engine/client/input/in_keys.c
+@@ -1031,7 +1031,7 @@ void GAME_EXPORT Key_SetKeyDest( int key_dest )
+ 		break;
+ 	case key_console:
+ 		cls.key_dest = key_console;
+-#if !XASH_NSWITCH && !XASH_PSVITA // if we don't disable this, pops up the keyboard during load
++#if !XASH_NSWITCH && !XASH_PSVITA && !XASH_IOS // if we don't disable this, pops up the keyboard during load
+ 		Key_EnableTextInput( true, false );
+ #endif
+ 		break;
+diff --git a/engine/client/parse/cl_parse_gs.c b/engine/client/parse/cl_parse_gs.c
+index 7103b84..3ca4756 100644
+--- a/engine/client/parse/cl_parse_gs.c
++++ b/engine/client/parse/cl_parse_gs.c
+@@ -585,7 +585,7 @@ void CL_ParseGoldSrcServerMessage( sizebuf_t *msg )
+ 			s = MSG_ReadString( msg );
+ 			if( !COM_StringEmpty( s ))
+ 				Con_Printf( "Server issued disconnect. Reason: %s\n", s );
+-			CL_Drop ();
++			CL_ConnectionLost( s );
+ 			Host_AbortCurrentFrame ();
+ 			break;
+ 		case svc_event:
+diff --git a/engine/platform/ios/ios.m b/engine/platform/ios/ios.m
+index fa28603..9dc37b1 100644
+--- a/engine/platform/ios/ios.m
++++ b/engine/platform/ios/ios.m
+@@ -66,6 +66,30 @@ void IOS_PrepareView( void )
+ 	SDL_SetiOSEventPump(true);
+ }
+ 
++static void IOS_PlainTextFields( UIView *view )
++{
++	for( UIView *child in view.subviews )
++		IOS_PlainTextFields( child );
++
++	if( ![view isKindOfClass:UITextField.class] )
++		return;
++
++	UITextField *field = (UITextField *)view;
++	field.smartQuotesType = UITextSmartQuotesTypeNo;
++	field.smartDashesType = UITextSmartDashesTypeNo;
++	field.smartInsertDeleteType = UITextSmartInsertDeleteTypeNo;
++	if( @available( iOS 17.0, * ))
++		field.inlinePredictionType = UITextInlinePredictionTypeNo;
++}
++
++// SDL turns off autocorrect and capitals; the smart punctuation and inline
++// predictions of its hidden text field have no SDL setting
++void IOS_PlainTextInput( void *window )
++{
++	if( window )
++		IOS_PlainTextFields( (__bridge UIWindow *)window );
++}
++
+ char *IOS_GetUDID( void )
+ {
+ 	static char udid[256];
+diff --git a/engine/platform/platform.h b/engine/platform/platform.h
+index 204418f..531b237 100644
+--- a/engine/platform/platform.h
++++ b/engine/platform/platform.h
+@@ -56,6 +56,7 @@ const char *IOS_GetDocsDir( void );
+ const char *IOS_GetExecDir( void );
+ void IOS_GetWindowInsets( void *window, float insets[4] );
+ void IOS_PrepareView( void );
++void IOS_PlainTextInput( void *window );
+ #endif // XASH_IOS
+ 
+ #if XASH_WIN32 || XASH_LINUX
+diff --git a/engine/platform/sdl3/host_sdl3.c b/engine/platform/sdl3/host_sdl3.c
+index 063e9f1..7908c8b 100644
+--- a/engine/platform/sdl3/host_sdl3.c
++++ b/engine/platform/sdl3/host_sdl3.c
+@@ -286,6 +286,8 @@ static void SDLash_EventHandler( const SDL_Event *ev )
+ 		break;
+ 	case SDL_EVENT_WINDOW_RESTORED:
+ 		host.status = HOST_FRAME;
++		cls.resume_time = Platform_DoubleTime();
++		cls.resume_sequence = cls.netchan.incoming_sequence;
+ 		host.force_draw_version_time = host.realtime + FORCE_DRAW_VERSION_TIME;
+ 		Cvar_DirectSet( &vid_maximized, "0" );
+ 		break;
+diff --git a/engine/platform/sdl3/in_sdl3.c b/engine/platform/sdl3/in_sdl3.c
+index 1e2d860..0161ec7 100644
+--- a/engine/platform/sdl3/in_sdl3.c
++++ b/engine/platform/sdl3/in_sdl3.c
+@@ -224,7 +224,19 @@ void Platform_EnableTextInput( qboolean enable, int x, int y, int w, int h )
+ 
+ 	// Android reads the rect when the on-screen keyboard is shown, so set it before starting
+ 	SDL_SetTextInputArea( host.hWnd, &rect, 0 );
+-	SDL_StartTextInput( host.hWnd );
++
++	// commands, names and chat: nothing the system keyboard would "correct"
++	static SDL_PropertiesID props;
++	if( !props )
++	{
++		props = SDL_CreateProperties();
++		SDL_SetNumberProperty( props, SDL_PROP_TEXTINPUT_CAPITALIZATION_NUMBER, SDL_CAPITALIZE_NONE );
++		SDL_SetBooleanProperty( props, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false );
++	}
++#if XASH_IOS
++	IOS_PlainTextInput( SDL_GetPointerProperty( SDL_GetWindowProperties( host.hWnd ), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL ));
++#endif
++	SDL_StartTextInputWithProperties( host.hWnd, props );
+ }
+ 
+ int Platform_GetClipboardText( char *buffer, size_t size )
+diff --git a/ios/Launcher/AppDelegate.m b/ios/Launcher/AppDelegate.m
+index 9146910..b98bf47 100644
+--- a/ios/Launcher/AppDelegate.m
++++ b/ios/Launcher/AppDelegate.m
+@@ -97,8 +97,9 @@ int (*Host_main)(int, char **, const char *, int, const char*);
+ 	Host_main = dlsym(engineHandle, "Host_Main");
+ 	NSString *savedArgs = [NSUserDefaults.standardUserDefaults objectForKey:[game.gameDir stringByAppendingString:@" Launch Args"]];
+ 	
++	//no console for players: "-console" or "-dev 2" in the game's launch options brings it back
+ 	if (!savedArgs)
+-		savedArgs = @"-log -dev 2";
++		savedArgs = @"-log";
+ 	
+ 	if (![game.gameDir isEqualToString:@"valve"])
+ 		savedArgs = [savedArgs stringByAppendingFormat:@" -game %@", game.gameDir];
+diff --git a/ios/Launcher/GameSettings.m b/ios/Launcher/GameSettings.m
+index 346133d..2d03480 100644
+--- a/ios/Launcher/GameSettings.m
++++ b/ios/Launcher/GameSettings.m
+@@ -52,7 +52,7 @@ GNU General Public License for more details.
+ 	NSString *savedArgs = [NSUserDefaults.standardUserDefaults objectForKey:[self.game.gameDir stringByAppendingString:@" Launch Args"]];
+ 	
+ 	if (!savedArgs)
+-		savedArgs = @"-log -dev 2";
++		savedArgs = @"-log";
+ 	
+ 	TableViewTextCell *argsCell = [TableViewTextCell new];
+ 	argsCell.textLabel.text = @"Launch Options";

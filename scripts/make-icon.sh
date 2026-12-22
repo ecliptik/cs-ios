@@ -6,11 +6,11 @@
 #
 #   scripts/make-icon.sh            # into the iOS launcher's asset catalog
 #   scripts/make-icon.sh out.png    # a 1024x1024 PNG only (the Mac app)
-#   BETA_DIR defaults to cstrike-b61
+#   BETA picks the beta (config/betas/), default 61
 set -e
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
-BETA_DIR=${BETA_DIR:-cstrike-b61}
+. "$ROOT/scripts/beta.sh"
 PAK=$ROOT/gamedata/hl-csbeta/Half-Life/$BETA_DIR/pak0.pak
 SET=$ROOT/third_party/xash3d-fwgs/ios/Launcher/Assets.xcassets/AppIcon.appiconset
 TMP=$ROOT/build/icon

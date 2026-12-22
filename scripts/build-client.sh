@@ -7,19 +7,19 @@
 #   scripts/build-client.sh iossim    # build/iossim/client_ios_arm64.dylib
 #
 # Inputs (override by environment):
-#   CLIENT_SRC  the beta's client source (required; not part of this repo)
+#   BETA        which beta, config/betas/$BETA.sh (default 61); its own glue, if
+#               any, is in src/beta$BETA
+#   CLIENT_SRC  the beta's client source  (default clients/client$BETA/src; not included)
 #   SDK         Valve's public HLSDK, with the client's header changes applied
 #               (default work/client61/sdk/hlsdk-upstream)
-#   BETA        the beta's glue directory, src/beta$BETA (default 61)
 #
 # Each translation unit's full log is in build/<plat>/obj/.
 set -e
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 PLAT=${1:?usage: $0 macos|ios|iossim}
-CLIENT_SRC=${CLIENT_SRC:?set CLIENT_SRC to the beta's client source (not included)}
+. "$ROOT/scripts/beta.sh"
 SDK=${SDK:-$ROOT/work/client61/sdk/hlsdk-upstream}
-BETA=${BETA:-61}
 OUT=$ROOT/build/$PLAT
 
 case $PLAT in
@@ -31,7 +31,7 @@ case $PLAT in
     *) echo "unknown platform: $PLAT" >&2; exit 2 ;;
 esac
 
-[ -d "$CLIENT_SRC" ] || { echo "no client source at $CLIENT_SRC" >&2; exit 1; }
+[ -d "$CLIENT_SRC" ] || { echo "no $BETA_NAME client source at $CLIENT_SRC" >&2; exit 1; }
 
 # Fixes to the client source (patches/client$BETA, -p4 paths), if any, are
 # applied to a copy; the source itself is never changed.

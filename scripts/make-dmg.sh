@@ -14,7 +14,7 @@ set -e
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 [ -f "$ROOT/local.env" ] && . "$ROOT/local.env"
-NAME=${APP_NAME:-CS Beta 6.1}
+. "$ROOT/scripts/beta.sh"
 APP=$ROOT/build/mac/$NAME.app
 DMG=$ROOT/build/mac/$NAME.dmg
 ENT=$ROOT/config/mac/entitlements.plist

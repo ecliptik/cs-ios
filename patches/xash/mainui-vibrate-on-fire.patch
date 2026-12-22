@@ -1,0 +1,62 @@
+diff --git a/menus/TouchOptions.cpp b/menus/TouchOptions.cpp
+index 3768834..48c7fe9 100644
+--- a/menus/TouchOptions.cpp
++++ b/menus/TouchOptions.cpp
+@@ -71,6 +71,7 @@ public:
+ 	CMenuCheckBox	grid;
+ 	CMenuCheckBox	nomouse;
+ 	CMenuCheckBox	safearea;
++	CMenuCheckBox	haptics;
+ 	CMenuPicButton	reset;
+ 	CMenuPicButton	save;
+ 	CMenuPicButton	remove;
+@@ -154,6 +155,7 @@ void CMenuTouchOptions::SaveAndPopMenu( void )
+ 	enable.WriteCvar();
+ 	nomouse.WriteCvar();
+ 	safearea.WriteCvar();
++	haptics.WriteCvar();
+ 	acceleration.WriteCvar();
+ 	power.WriteCvar();
+ 	multiplier.WriteCvar();
+@@ -179,6 +181,7 @@ void CMenuTouchOptions::GetConfig( void )
+ 	enable.Reload();
+ 	nomouse.Reload();
+ 	safearea.Reload();
++	haptics.Reload();
+ 	acceleration.Reload();
+ 	power.Reload();
+ 	multiplier.Reload();
+@@ -365,6 +368,9 @@ void CMenuTouchOptions::_Init( void )
+ 	safearea.SetNameAndStatus( L( "Avoid screen notch" ), L( "Keep touch controls clear of the screen notch and camera cutout" ) );
+ 	safearea.LinkCvar( "touch_safearea" );
+ 
++	haptics.SetNameAndStatus( L( "Vibrate on fire" ), L( "A light tap from the phone when you press fire" ) );
++	haptics.LinkCvar( "touch_haptics" );
++
+ 	acceleration.SetNameAndStatus( L( "Enable acceleration" ), L( "Nonlinear looking (touch_nonlinear_look)" ) );
+ 	acceleration.LinkCvar( "touch_nonlinear_look" );
+ 
+@@ -423,6 +429,7 @@ void CMenuTouchOptions::_Init( void )
+ 	AddItem( enable );
+ 	AddItem( nomouse );
+ 	AddItem( safearea );
++	AddItem( haptics );
+ 	AddItem( acceleration );
+ 	AddItem( power );
+ 	AddItem( multiplier );
+@@ -454,10 +461,11 @@ void CMenuTouchOptions::_VidInit( void )
+ 	apply.SetCoord( profile_x + 30, 510 );
+ 	apply.size.w = 120;
+ 
+-	enable.SetCoord( other_x, 255 );
+-	nomouse.SetCoord( other_x, 305 );
+-	safearea.SetCoord( other_x, 355 );
+-	acceleration.SetCoord( other_x, 405 );
++	enable.SetCoord( other_x, 215 );
++	nomouse.SetCoord( other_x, 262 );
++	safearea.SetCoord( other_x, 309 );
++	haptics.SetCoord( other_x, 356 );
++	acceleration.SetCoord( other_x, 403 );
+ 	power.SetCoord( other_x, 485 );
+ 	multiplier.SetCoord( other_x, 565 );
+ 	exponent.SetCoord( other_x, 645 );
